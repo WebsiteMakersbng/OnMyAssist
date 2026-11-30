@@ -1,0 +1,444 @@
+/* ==========================================================================
+   Admin dashboard extras: request monitoring, employees, areas.
+   Only new classes live here; everything else reuses styles.css.
+   ========================================================================== */
+
+/* ---------- Overview tiles ---------- */
+
+.dash-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-4);
+}
+
+.dash-tile {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    'icon title'
+    'icon figure'
+    'detail detail';
+  align-content: start;
+  column-gap: var(--s-3);
+  height: 100%;
+  padding: var(--s-4);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.2s ease-out, box-shadow 0.2s ease-out, border-color 0.2s ease-out;
+}
+
+.dash-tile .icon-tile {
+  grid-area: icon;
+  align-self: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+}
+
+.dash-tile:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-lg);
+}
+
+.dash-tile--alert {
+  background: var(--amber-wash);
+  border-color: var(--amber);
+}
+
+.dash-tile--alert .icon-tile {
+  background: var(--bg);
+}
+
+.dash-tile__title {
+  grid-area: title;
+  padding-right: var(--s-6);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.dash-tile__figure {
+  grid-area: figure;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.dash-tile__figure strong {
+  margin-right: 2px;
+  font-size: var(--step-2);
+  font-weight: 800;
+  color: var(--text);
+}
+
+.dash-tile__detail {
+  grid-area: detail;
+  margin-top: var(--s-3);
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--line);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.dash-tile__open {
+  position: absolute;
+  top: var(--s-4);
+  right: var(--s-4);
+  color: var(--accent);
+}
+
+/* ---------- Sub page tabs ---------- */
+
+.admin-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding-block: var(--s-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  transition: background 0.16s ease-out, color 0.16s ease-out;
+}
+
+.admin-nav a:hover {
+  color: var(--text);
+}
+
+.admin-nav a[aria-current='page'] {
+  background: var(--ink);
+  color: var(--text-invert);
+}
+
+.admin-nav__count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--amber);
+  color: var(--ink);
+  font-size: 0.75rem;
+  line-height: 20px;
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .dash-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .dash-tiles {
+    gap: var(--s-3);
+  }
+
+  .dash-tile {
+    grid-template-areas:
+      'icon icon'
+      'title title'
+      'figure figure'
+      'detail detail';
+    padding: var(--s-3);
+  }
+
+  .dash-tile .icon-tile {
+    justify-self: start;
+    width: 34px;
+    height: 34px;
+    margin-bottom: var(--s-2);
+  }
+
+  .dash-tile__open {
+    top: var(--s-3);
+    right: var(--s-3);
+  }
+}
+
+/* ---------- Status filter chips ---------- */
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-bottom: var(--s-6);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.16s ease-out, border-color 0.16s ease-out, color 0.16s ease-out;
+}
+
+.chip:hover {
+  border-color: var(--ink);
+  color: var(--text);
+}
+
+.chip[aria-pressed='true'] {
+  background: var(--deep);
+  border-color: var(--deep);
+  color: var(--text-invert);
+}
+
+.chip__count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+.admin-updated {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- Badges beyond styles.css ---------- */
+
+.badge--waiting {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.badge--progress {
+  border-color: var(--deep-2);
+  background: var(--deep-2);
+  color: var(--text-invert);
+}
+
+.badge--inactive {
+  border-color: #a3311b;
+  color: #a3311b;
+}
+
+/* ---------- Request rows ---------- */
+
+.request__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-4);
+}
+
+.assign-timeline {
+  display: grid;
+  gap: 2px;
+  margin-top: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px dashed var(--line);
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.assign-timeline strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* ---------- Assign dialog ---------- */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(16px, 6vh, 64px) var(--s-4) var(--s-6);
+  overflow-y: auto;
+  background: rgba(16, 20, 51, 0.45);
+}
+
+.modal {
+  width: 100%;
+  max-width: 520px;
+  padding: var(--s-6);
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-top: 3px solid var(--accent);
+  border-radius: var(--radius-control);
+}
+
+.modal:focus {
+  outline: none;
+}
+
+.modal__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-4);
+  margin-bottom: var(--s-4);
+}
+
+.modal__head h3 {
+  font-size: var(--step-1);
+  letter-spacing: -0.012em;
+}
+
+.modal__head .muted {
+  margin-top: 2px;
+  font-size: 0.875rem;
+}
+
+.modal__group-label {
+  margin: var(--s-4) 0 var(--s-2);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.assign-option {
+  display: block;
+  width: 100%;
+  margin-bottom: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease-out, transform 0.16s ease-out;
+}
+
+.assign-option:hover:not(:disabled) {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.assign-option:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.assign-option__name {
+  display: block;
+  font-weight: 600;
+}
+
+.assign-option__meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Toast ---------- */
+
+.toast {
+  position: fixed;
+  left: var(--s-4);
+  bottom: var(--s-4);
+  z-index: 160;
+  max-width: min(360px, calc(100vw - var(--s-8)));
+  padding: var(--s-3) var(--s-4);
+  background: var(--deep);
+  color: var(--text-invert);
+  border-radius: var(--radius-control);
+  font-size: 0.875rem;
+  box-shadow: 0 8px 24px rgba(16, 20, 51, 0.25);
+}
+
+/* ---------- Employees ---------- */
+
+.emp-list {
+  border-top: 1px solid var(--line);
+}
+
+.emp-row {
+  display: grid;
+  gap: var(--s-1);
+  padding-block: var(--s-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.emp-row__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.emp-row__top strong {
+  font-size: 1.0625rem;
+}
+
+.emp-row__meta {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.emp-row__actions {
+  display: flex;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+
+/* ---------- Areas ---------- */
+
+.area-list {
+  border-top: 1px solid var(--line);
+}
+
+.area-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding-block: var(--s-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.area-add {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-3);
+  margin-top: var(--s-4);
+}
+
+.area-add__field {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.area-add .btn {
+  flex: none;
+}
+
+@media (max-width: 480px) {
+  .area-add {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .area-add .btn {
+    width: 100%;
+  }
+}

@@ -1,0 +1,214 @@
+/* Employee dashboard — job offers, modal, and job cards. */
+
+.jobcheck {
+  flex: none;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge--new {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+
+.job {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.job--compact {
+  gap: var(--s-1);
+}
+
+.jobfacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3) var(--s-8);
+  margin: var(--s-2) 0 0;
+  padding-block: var(--s-3);
+  border-block: 1px solid var(--line);
+}
+
+.jobfacts > div {
+  min-width: 96px;
+}
+
+.jobfacts dt {
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.jobfacts dd {
+  margin: 2px 0 0;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.jobactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-4);
+}
+
+.decline {
+  margin-top: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+  width: 100%;
+}
+
+.decline .field textarea {
+  min-height: 88px;
+}
+
+.decline .field {
+  margin-bottom: var(--s-2);
+}
+
+/* ---------- Pop-up dialog ---------- */
+
+.jobmodal {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  padding: var(--s-4);
+  animation: jobmodalIn 0.18s ease-out both;
+}
+
+.jobmodal__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(16, 20, 51, 0.55);
+  backdrop-filter: blur(3px);
+}
+
+.jobmodal__dialog {
+  position: relative;
+  width: min(560px, 100%);
+  max-height: min(90vh, 760px);
+  overflow-y: auto;
+  padding: clamp(20px, 4vw, 32px);
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-top: 4px solid var(--accent);
+  border-radius: var(--radius-control);
+  box-shadow: 0 24px 64px rgba(16, 20, 51, 0.28);
+}
+
+.jobmodal__dialog:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.jobmodal__count {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: var(--s-2);
+}
+
+.jobmodal__dialog h2 {
+  font-size: var(--step-2);
+  letter-spacing: -0.02em;
+}
+
+.jobmodal__service {
+  margin-top: var(--s-2);
+  font-family: var(--font-display);
+  font-size: var(--step-1);
+  letter-spacing: -0.012em;
+}
+
+.jobmodal__label {
+  margin-top: var(--s-4);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.jobmodal .answers {
+  margin-top: var(--s-2);
+}
+
+.jobmodal .alert {
+  margin-top: var(--s-4);
+  margin-bottom: 0;
+}
+
+.jobmodal .jobactions {
+  margin-top: var(--s-6);
+}
+
+.jobmodal__later {
+  margin-top: var(--s-4);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line-strong);
+  font-size: 0.875rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.jobmodal__later:hover {
+  color: var(--text);
+  border-color: var(--text);
+}
+
+@keyframes jobmodalIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 640px) {
+  .dash-section__head {
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+
+  .jobmodal {
+    padding: 0;
+  }
+
+  .jobmodal__dialog {
+    width: 100%;
+    max-height: 94vh;
+    border-radius: 0;
+    border-inline: 0;
+  }
+
+  .jobmodal .jobactions .btn {
+    flex: 1 1 auto;
+  }
+
+  .jobfacts {
+    gap: var(--s-2) var(--s-4);
+  }
+
+  .jobfacts > div {
+    min-width: 0;
+    flex: 1 1 calc(50% - var(--s-4));
+  }
+
+  .jobactions {
+    width: 100%;
+  }
+}

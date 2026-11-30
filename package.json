@@ -1,0 +1,25 @@
+{
+  "name": "onmyassist",
+  "version": "2.0.0",
+  "private": true,
+  "description": "OnMyAssist marketing site — vetted drivers, bodyguards, and home help.",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"npm run dev --workspace server\" \"npm run dev --workspace client\"",
+    "build": "npm run build --workspace client",
+    "start": "npm run start --workspace server",
+    "db:setup": "npm run db:setup --workspace server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.0"
+  },
+  "engines": {
+    "node": ">=20.19"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}
