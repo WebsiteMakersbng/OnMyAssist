@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="170" viewBox="0 0 300 170">
+  <defs>
+    <g id="question">
+      <path d="M-12-12a12 12 0 1 1 19 10c-5 3-7 6-7 11" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>
+      <circle cy="20" r="3.5" fill="currentColor"/>
+    </g>
+  </defs>
+  <g transform="translate(59 99) rotate(-17)">
+    <g transform="scale(0.89)">
+      <circle r="36" fill="#f6e8c3"/>
+      <use href="#question" color="#765719"/>
+    </g>
+  </g>
+  <g transform="translate(145 83) rotate(-6)">
+    <g transform="scale(1.21)">
+      <path d="M-27-33h54a17 17 0 0 1 17 17v28a17 17 0 0 1-17 17H4l-15 13V29h-16a17 17 0 0 1-17-17v-28a17 17 0 0 1 17-17Z" fill="#0a2247"/>
+      <use href="#question" color="#f0ce80"/>
+    </g>
+  </g>
+  <g transform="translate(235 54) rotate(16)">
+    <g transform="scale(0.78)">
+      <circle r="36" fill="#dce9f7"/>
+      <use href="#question" color="#0a2247"/>
+    </g>
+  </g>
+  <path d="M68 35v16m-8-8h16m164 65v18m-9-9h18" fill="none" stroke="#c9a651" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="92" cy="24" r="3" fill="#c9a651"/>
+</svg>

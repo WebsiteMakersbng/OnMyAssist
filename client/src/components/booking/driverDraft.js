@@ -1,0 +1,102 @@
+import { isTripDate, isTripTime, tripPickupWindow } from '../../../../shared/driver-trip.mjs';
+import { DRIVER_BOOKING_GROUP_LABELS } from '../../driverBooking.js';
+
+export function normalizePin(pin) {
+  const coordinate = (value, bound) => (
+    (typeof value === 'number' || (typeof value === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()))) &&
+    Number.isFinite(Number(value)) && Math.abs(Number(value)) <= bound
+  );
+  if (coordinate(pin?.lat, 90) && coordinate(pin?.lng, 180)) {
+    return { lat: Number(pin.lat), lng: Number(pin.lng) };
+  }
+}
+
+export function syncDriverDraft(saved, answers, settings, homeDate) {
+  const { settings: previous, pending = [], ...data } = saved || {};
+  const choices = { ...data.choices };
+  const trip = { ...data.trip };
+  const waiting = new Set(pending);
+  let pin = data.pin;
+
+  for (const group of Object.keys(DRIVER_BOOKING_GROUP_LABELS)) {
+    const options = settings[group].choices;
+    if (!previous) {
+      choices[group] = settings[group].defaultId;
+      continue;
+    }
+    const id = choices[group];
+    const option = options.find((choice) => choice.id === id);
+    if (!option) {
+      choices[group] = '';
+      waiting.add(group);
+    } else if (option.label !== previous[group].choices.find((choice) => choice.id === id)?.label) {
+      waiting.add(group);
+    }
+  }
+
+  if (!previous) {
+    const oldAddress = typeof answers.pickup_address === 'string' ? answers.pickup_address.trim() : '';
+    const newAddress = trip.pickupAddress?.trim();
+    if (!newAddress && oldAddress) trip.pickupAddress = oldAddress;
+    if (!trip.destination?.trim() && typeof answers.destination === 'string') trip.destination = answers.destination.trim();
+    if (!pin && settings.mapPickup.enabled && (!newAddress || newAddress === oldAddress)) {
+      pin = normalizePin(answers.pickup_location);
+    }
+  }
+  const policy = settings.mapPickup;
+  const address = typeof trip.pickupAddress === 'string' ? trip.pickupAddress.trim() : '';
+  const restoredPin = address && address.length <= 500 ? normalizePin(pin) : undefined;
+  if (restoredPin) trip.pickupAddress = address;
+  if ((previous?.mapPickup.enabled && !policy.enabled && restoredPin) ||
+      (policy.pinRequired && !restoredPin && (pin != null || (previous && !previous.mapPickup.pinRequired)))) {
+    waiting.add('pickupPin');
+  }
+  pin = policy.enabled ? restoredPin : undefined;
+
+  if (settings.timing.choices.some(({ id }) => id === 'schedule') &&
+      !trip.schedule?.date && !trip.schedule?.time) {
+    const { date, lastDate, after, through } = tripPickupWindow();
+    const dateFits = (value) => isTripDate(value) && value >= date && value <= lastDate;
+    const fromHome = dateFits(homeDate);
+    if (fromHome || (!previous && dateFits(answers.service_date))) {
+      const chosenDate = fromHome ? homeDate : answers.service_date;
+      const time = answers.start_time;
+      const local = `${chosenDate}T${time}`;
+      trip.schedule = { date: chosenDate, time: !fromHome && isTripTime(time) && local > after && local <= through ? time : '' };
+      choices.timing = 'schedule';
+    }
+  }
+  return { ...data, settings, choices, trip, pin, pending: [...waiting] };
+}
+
+export function tripPayload(driver) {
+  const { settings, choices, trip, pin } = driver;
+  const position = settings.mapPickup.enabled ? normalizePin(pin) : undefined;
+  return {
+    revision: settings.revision,
+    choices,
+    pickupPin: position,
+    trip: {
+      pickupAddress: trip.pickupAddress,
+      destination: trip.destination,
+      ...(choices.timing === 'schedule' && { schedule: trip.schedule }),
+      ...(choices.tripType === 'round_trip' && { return: trip.return }),
+      ...(choices.rider === 'add_contact' && { riderContact: trip.riderContact })
+    }
+  };
+}
+
+export function selectedCategory(driver) {
+  return driver?.settings.tripArea.choices.find(({ id }) => id === driver.choices.tripArea);
+}
+
+export function reviewTerms(quote, category, ratePerKmPaise = category?.ratePerKmPaise) {
+  return { quote, ratePerKmPaise, description: category?.description };
+}
+
+export function changedTerms(before, after) {
+  if (!before || !after) return false;
+  return before.ratePerKmPaise !== after.ratePerKmPaise || before.description !== after.description ||
+    Boolean(before.quote) !== Boolean(after.quote) ||
+    Object.entries(before.quote ?? {}).some(([key, value]) => value !== after.quote?.[key]);
+}

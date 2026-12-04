@@ -10,7 +10,8 @@ export function useRequestMonitor(token) {
   const [error, setError] = useState('');
 
   const seenRef = useRef(null);
-  const dialogOpenRef = useRef(false);
+  const requestRevision = useRef(0);
+  const employeeRevision = useRef(0);
 
   useEffect(() => {
     if (!toasts.length) return;
@@ -19,12 +20,15 @@ export function useRequestMonitor(token) {
   }, [toasts]);
 
   const refresh = useCallback(async () => {
-    if (dialogOpenRef.current) return;
+    const requestVersion = ++requestRevision.current;
+    const employeeVersion = ++employeeRevision.current;
     try {
       const [requestData, employeeData] = await Promise.all([
         api('/admin/requests', { token }),
         api('/admin/employees', { token })
       ]);
+      if (employeeVersion === employeeRevision.current) setEmployees(employeeData.employees);
+      if (requestVersion !== requestRevision.current) return;
       const incoming = requestData.requests;
       const previous = seenRef.current;
       const events = [];
@@ -43,7 +47,6 @@ export function useRequestMonitor(token) {
           }
         }
       }
-      // Two overlapping polls can report the same event; keep one toast for it.
       if (events.length) {
         setToasts((current) => [
           ...current,
@@ -54,11 +57,10 @@ export function useRequestMonitor(token) {
         incoming.flatMap((request) => (request.assignments || []).map((assignment) => [assignment.id, assignment.status]))
       );
       setRequests(incoming);
-      setEmployees(employeeData.employees);
       setUpdatedAt(new Date());
       setError('');
     } catch (loadError) {
-      setError(loadError.message);
+      if (requestVersion === requestRevision.current) setError(loadError.message);
     }
   }, [token]);
 
@@ -69,6 +71,7 @@ export function useRequestMonitor(token) {
   }, [refresh]);
 
   const replaceRequest = useCallback((updated) => {
+    requestRevision.current += 1;
     // Remember our own changes so the next poll only toasts the employee's response.
     for (const assignment of updated.assignments || []) seenRef.current?.set(assignment.id, assignment.status);
     setRequests((current) => current.map((item) => (item.id === updated.id ? updated : item)));
@@ -76,10 +79,20 @@ export function useRequestMonitor(token) {
 
   // Employee job counts change after an assignment; refresh them straight away.
   const refreshEmployees = useCallback(() => {
+    const version = ++employeeRevision.current;
     api('/admin/employees', { token })
-      .then((data) => setEmployees(data.employees))
+      .then((data) => {
+        if (version === employeeRevision.current) setEmployees(data.employees);
+      })
       .catch(() => {});
   }, [token]);
+
+  const replaceEmployee = useCallback((employee) => {
+    employeeRevision.current += 1;
+    setEmployees((current) => current.some((item) => item.id === employee.id)
+      ? current.map((item) => item.id === employee.id ? employee : item)
+      : [...current, employee]);
+  }, []);
 
   return {
     requests,
@@ -88,9 +101,9 @@ export function useRequestMonitor(token) {
     updatedAt,
     error,
     toast: toasts[0] || null,
-    dialogOpenRef,
     refresh,
     replaceRequest,
-    refreshEmployees
+    refreshEmployees,
+    replaceEmployee
   };
 }

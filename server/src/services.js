@@ -1,5 +1,7 @@
 // Shared rules for admin-defined services and the request forms customers fill in.
 
+import { DRIVER_ASSIST_SLUG, driverBookingMode, driverBookingSettingsFromRow } from './driver-booking.js';
+
 export const FIELD_TYPES = [
   'text',
   'textarea',
@@ -16,6 +18,11 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^[0-9+\-\s()]{7,20}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
+const MINUTES_PER_UNIT = new Map([['hour', 60], ['day', 1440]]);
+
+export function isBookingPhone(value) {
+  return PHONE_RE.test(value) && value.replace(/\D/g, '').length >= 7;
+}
 
 function parseJson(value, fallback) {
   if (value == null) return fallback;
@@ -38,7 +45,14 @@ export function slugify(text) {
   );
 }
 
-export function serviceFromRow(row) {
+function maximumBookingQuantity(minutesPerUnit, rateAmount) {
+  // Both the duration and total must fit the unsigned columns in service_requests.
+  return Math.min(Math.floor(65535 / minutesPerUnit), Math.floor(4294967295 / rateAmount));
+}
+
+export function serviceFromRow(row, { admin = false } = {}) {
+  const minutesPerUnit = MINUTES_PER_UNIT.get(row.rate_unit);
+  const mode = row.slug === DRIVER_ASSIST_SLUG && !admin ? driverBookingMode(row) : null;
   return {
     id: row.id,
     slug: row.slug,
@@ -49,12 +63,25 @@ export function serviceFromRow(row) {
     rateAmount: row.rate_amount,
     rateUnit: row.rate_unit,
     durationMinutes: row.duration_minutes,
+    bookingQuantity: minutesPerUnit ? {
+      minutesPerUnit,
+      min: Math.max(1, Math.ceil(row.duration_minutes / minutesPerUnit)),
+      max: maximumBookingQuantity(minutesPerUnit, row.rate_amount)
+    } : null,
     paymentTiming: row.payment_timing,
     imageUrl: row.image_url,
     includes: parseJson(row.includes, []),
     formFields: parseJson(row.form_fields, []),
     sortOrder: row.sort_order,
-    isActive: Boolean(row.is_active)
+    isActive: Boolean(row.is_active),
+    ...(row.slug === DRIVER_ASSIST_SLUG && {
+      ...(admin && {
+        driverBookingSettings: driverBookingSettingsFromRow(row, true),
+        driverServiceRevision: row.driver_service_revision
+      }),
+      ...(mode && { driverBookingMode: mode }),
+      ...(mode === 'structured' && { driverBookingSettings: driverBookingSettingsFromRow(row) })
+    })
   };
 }
 
@@ -123,7 +150,8 @@ export function validateService(body) {
   const description = String(body.description || '').trim();
   const paymentTiming = String(body.paymentTiming || '').trim() || 'Pay at booking';
   const imageUrl = String(body.imageUrl || '').trim() || '/images/service-homehelp.jpg';
-  const rateAmount = Number(body.rateAmount);
+  const rateAmount = body.rateAmount === '' || body.rateAmount == null ? NaN : Number(body.rateAmount);
+  const rateUnit = body.rateUnit ?? null;
   const durationMinutes = Number(body.durationMinutes);
   const includes = (Array.isArray(body.includes) ? body.includes : [])
     .map((item) => String(item).trim())
@@ -141,7 +169,16 @@ export function validateService(body) {
   if (!Number.isInteger(rateAmount) || rateAmount < 0 || rateAmount > 10_000_000) {
     errors.rateAmount = 'Enter a whole rupee amount';
   }
-  if (!Number.isInteger(durationMinutes) || durationMinutes < 5 || durationMinutes > 24 * 60) {
+  if (rateUnit !== null && rateUnit !== 'session' && !MINUTES_PER_UNIT.has(rateUnit)) {
+    errors.rateUnit = 'Choose a rate per hour or per day';
+  }
+  const minutesPerUnit = MINUTES_PER_UNIT.get(rateUnit);
+  if (minutesPerUnit) {
+    const max = maximumBookingQuantity(minutesPerUnit, rateAmount);
+    if (!Number.isInteger(durationMinutes / minutesPerUnit) || durationMinutes < minutesPerUnit || durationMinutes > max * minutesPerUnit) {
+      errors.durationMinutes = `Enter a valid minimum number of ${rateUnit}s`;
+    }
+  } else if (!Number.isInteger(durationMinutes) || durationMinutes < 5 || durationMinutes > 24 * 60) {
     errors.durationMinutes = 'Duration must be between 5 minutes and 24 hours';
   }
 
@@ -157,10 +194,32 @@ export function validateService(body) {
       payment_timing: paymentTiming,
       image_url: imageUrl,
       rate_amount: rateAmount,
+      rate_unit: rateUnit,
       duration_minutes: durationMinutes,
       includes: JSON.stringify(includes),
       form_fields: JSON.stringify(formFields),
       is_active: body.isActive === false ? 0 : 1
+    }
+  };
+}
+
+export function quoteBooking(service, rawQuantity) {
+  const { bookingQuantity, rateUnit, rateAmount } = service;
+  const raw = rawQuantity ?? bookingQuantity?.min;
+  const quantity = bookingQuantity && (typeof raw === 'number' || typeof raw === 'string') ? Number(raw) : 1;
+  if (bookingQuantity && (
+    (typeof raw !== 'number' && typeof raw !== 'string') ||
+    !Number.isInteger(quantity) || quantity < bookingQuantity.min || quantity > bookingQuantity.max
+  )) {
+    return { error: `Enter a whole number of ${rateUnit}s from ${bookingQuantity.min} to ${bookingQuantity.max}` };
+  }
+  return {
+    quote: {
+      rateUnit,
+      rateAmount,
+      quantity,
+      priceAmount: rateAmount * quantity,
+      durationMinutes: bookingQuantity ? bookingQuantity.minutesPerUnit * quantity : service.durationMinutes
     }
   };
 }

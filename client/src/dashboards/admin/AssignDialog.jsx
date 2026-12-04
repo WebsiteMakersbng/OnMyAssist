@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api.js';
 
-function EmployeeOption({ employee, busy, onPick }) {
+function EmployeeOption({ employee, action, busy, onPick }) {
   return (
     <button
       type="button"
       className="assign-option"
+      aria-label={`${action} to ${employee.displayName}`}
       disabled={busy}
       onClick={() => onPick(employee)}
     >
@@ -17,121 +18,111 @@ function EmployeeOption({ employee, busy, onPick }) {
       <span className="assign-option__meta">
         {employee.pendingJobs} pending · {employee.activeJobs} active
       </span>
+      <span className="dispatch-offer">{action} →</span>
     </button>
   );
 }
 
-// Modal for picking an employee to assign to a request.
-// Employees in the request's area are listed first.
-export default function AssignDialog({ request, employees, token, onClose, onAssigned }) {
+export default function AssignDialog({ request, action, token, onClose, onAssigned }) {
+  const [employees, setEmployees] = useState(null);
   const [error, setError] = useState('');
-  const [busyId, setBusyId] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [reload, setReload] = useState(0);
+  const [busy, setBusy] = useState(false);
   const dialogRef = useRef(null);
+  const expectedAssignmentId = request.assignments?.at(-1)?.id ?? null;
 
   useEffect(() => {
-    dialogRef.current?.focus();
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
 
-    function onKeyDown(event) {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-      if (event.key !== 'Tab' || !dialogRef.current) return;
-      const focusables = dialogRef.current.querySelectorAll('button:not(:disabled), input, select, a[href]');
-      if (!focusables.length) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
+  useEffect(() => {
+    const controller = new AbortController();
+    setEmployees(null);
+    setLoadError('');
+    api(`/admin/requests/${request.id}/eligible-employees`, { token, signal: controller.signal })
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (data.assignmentId !== expectedAssignmentId) {
+          setLoadError('This request changed. Close this window to review the latest assignment.');
+          return;
+        }
+        setEmployees(data.employees);
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) setLoadError(failure.message);
+      });
+    return () => controller.abort();
+  }, [token, request.id, expectedAssignmentId, reload]);
 
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
-  const active = employees.filter((employee) => employee.isActive);
-  const areaId = request.area?.id ?? null;
-  const inArea = areaId == null ? [] : active.filter((employee) => employee.area?.id === areaId);
-  const others = areaId == null ? active : active.filter((employee) => employee.area?.id !== areaId);
+  const inArea = employees?.filter((employee) => request.area && employee.area?.id === request.area.id) || [];
+  const others = employees?.filter((employee) => !request.area || employee.area?.id !== request.area.id) || [];
 
   async function assign(employee) {
-    setBusyId(employee.id);
+    setBusy(true);
     setError('');
     try {
       const data = await api(`/admin/requests/${request.id}/assign`, {
         method: 'POST',
         token,
-        body: JSON.stringify({ employeeId: employee.id })
+        body: JSON.stringify({ employeeId: employee.id, expectedAssignmentId })
       });
       onAssigned(data.request);
     } catch (assignError) {
       setError(assignError.message);
-      setBusyId(null);
+      setEmployees(null);
+      setReload((current) => current + 1);
+      setBusy(false);
     }
   }
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+    <dialog
+      ref={dialogRef}
+      className="modal"
+      aria-labelledby="assign-dialog-title"
+      aria-describedby="assign-dialog-description"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
       }}
     >
-      <div
-        ref={dialogRef}
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="assign-dialog-title"
-        tabIndex={-1}
-      >
-        <div className="modal__head">
-          <div>
-            <h3 id="assign-dialog-title">Assign {request.reference}</h3>
-            <p className="muted">
-              {request.serviceName} · {request.customer?.displayName}
-              {request.area ? ` · ${request.area.name}` : ''}
-            </p>
-          </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close assign dialog">
-            ✕
-          </button>
-        </div>
-
-        {error && (
-          <p className="alert" role="alert">
-            {error}
+      <div className="modal__head">
+        <div>
+          <h3 id="assign-dialog-title">{action} {request.reference}</h3>
+          <p className="muted" id="assign-dialog-description">
+            {request.serviceName} · {request.customer?.displayName}
+            {request.area ? ` · ${request.area.name}` : ''}
           </p>
-        )}
-
-        {inArea.length > 0 && (
-          <>
-            <p className="modal__group-label">In {request.area.name}</p>
-            {inArea.map((employee) => (
-              <EmployeeOption key={employee.id} employee={employee} busy={busyId != null} onPick={assign} />
-            ))}
-          </>
-        )}
-
-        {others.length > 0 ? (
-          <>
-            <p className="modal__group-label">
-              {inArea.length > 0 ? 'Other areas' : areaId == null ? 'All employees' : 'Other areas'}
-            </p>
-            {others.map((employee) => (
-              <EmployeeOption key={employee.id} employee={employee} busy={busyId != null} onPick={assign} />
-            ))}
-          </>
-        ) : (
-          inArea.length === 0 && <p className="muted">No active employees yet.</p>
-        )}
+        </div>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close assignment dialog" disabled={busy}>
+          ✕
+        </button>
       </div>
-    </div>
+
+      {(loadError || error) && <p className="alert" role="alert">{loadError || error}</p>}
+      {!employees && !loadError && <p className="loading-note" role="status">Checking who’s online for this service…</p>}
+      {employees?.length === 0 && <p className="muted">No eligible employees are online for this service.</p>}
+
+      {employees && <button type="button" className="chip" disabled={busy} onClick={() => setReload((current) => current + 1)}>Refresh availability</button>}
+      {inArea.length > 0 && (
+        <>
+          <p className="modal__group-label">In {request.area.name}</p>
+          {inArea.map((employee) => (
+            <EmployeeOption key={employee.id} employee={employee} action={action} busy={busy} onPick={assign} />
+          ))}
+        </>
+      )}
+      {others.length > 0 && (
+        <>
+          <p className="modal__group-label">{request.area ? 'Other areas' : 'Available employees'}</p>
+          {others.map((employee) => (
+            <EmployeeOption key={employee.id} employee={employee} action={action} busy={busy} onPick={assign} />
+          ))}
+        </>
+      )}
+    </dialog>
   );
 }

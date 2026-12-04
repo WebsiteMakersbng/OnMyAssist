@@ -1,5 +1,7 @@
 // Splits a service's admin-defined fields into the pages of the booking flow.
 
+import { structuredTripFields } from '../../../../shared/driver-trip.mjs';
+
 const WHERE_WORDS = /address|location|destination|where/i;
 
 function stepFor(field) {
@@ -17,17 +19,34 @@ const PAGES = [
 
 // A page with nothing to ask is left out.
 export function buildSteps(service, areas) {
+  const structured = service.driverBookingMode === 'structured';
+  const fieldsForService = structured
+    ? [
+        ...service.formFields.filter(({ key }) => !structuredTripFields.has(key) && key !== 'contact_phone'),
+        { key: 'contact_phone', label: 'Booking contact phone', type: 'phone', required: true }
+      ]
+    : service.formFields;
   const pages = PAGES.map((page) => {
-    const fields = service.formFields.filter((field) => stepFor(field) === page.id);
+    const fields = fieldsForService.filter((field) => stepFor(field) === page.id);
+    const asksTrip = page.id === 'where' && structured;
     const asksArea = page.id === 'where' && areas.length > 0;
+    const asksQuantity = page.id === 'when' && Boolean(service.bookingQuantity);
     return {
       ...page,
+      title: structured && asksQuantity && !fields.length ? 'Duration' : page.title,
+      heading: asksQuantity && !fields.length ? 'How long do you need it?' : page.heading,
       fields,
       asksArea,
+      asksTrip,
+      asksQuantity,
       // Names under which the server reports problems for this page.
-      keys: [...(asksArea ? ['areaId'] : []), ...fields.map((field) => field.key)]
+      keys: [
+        ...(asksArea ? ['areaId'] : []),
+        ...fields.map((field) => field.key),
+        ...(asksQuantity ? ['bookingQuantity'] : [])
+      ]
     };
-  }).filter((page) => page.keys.length > 0);
+  }).filter((page) => page.asksTrip || page.keys.length > 0);
 
   return [
     { id: 'service', title: 'Service', heading: 'Which service do you need?', fields: [], keys: [] },

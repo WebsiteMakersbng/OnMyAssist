@@ -1,57 +1,64 @@
 import { Router } from 'express';
 import { query } from '../db.js';
+import { employeeServices } from '../employee-services.js';
 import { requireRole } from '../middleware.js';
-import { inTransaction, loadRequests } from '../requests.js';
+import { inTransaction, loadEmployeeAssignments } from '../requests.js';
 
 export const employeeRouter = Router();
 
 employeeRouter.use(requireRole('employee'));
 
 function parseId(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value))) return null;
   const id = Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
+  return Number.isInteger(id) && id > 0 && id <= 4294967295 ? id : null;
 }
+
+employeeRouter.get('/availability', async (req, res, next) => {
+  try {
+    const services = await employeeServices([req.user.id]);
+    return res.json({ services: services.get(req.user.id) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+employeeRouter.put('/availability', async (req, res, next) => {
+  const employeeId = req.user.id;
+  const serviceId = parseId(req.body?.serviceId);
+  const isOnline = req.body?.isOnline;
+  if (!serviceId || typeof isOnline !== 'boolean') {
+    return res.status(400).json({ error: 'Choose a service and an availability setting.' });
+  }
+  try {
+    const outcome = await inTransaction(async (db) => {
+      const [[employee]] = await db.execute('SELECT is_active FROM users WHERE id = ? FOR UPDATE', [employeeId]);
+      if (!employee?.is_active) return { status: 401, error: 'Sign in again.' };
+      const [[service]] = await db.execute(
+        `SELECT s.is_active FROM employee_services es JOIN services s ON s.id = es.service_id
+         WHERE es.employee_id = ? AND es.service_id = ? FOR UPDATE`,
+        [employeeId, serviceId]
+      );
+      if (!service || (isOnline && !service.is_active)) {
+        return { status: 409, error: 'This service is unavailable for your account.' };
+      }
+      await db.execute('UPDATE employee_services SET is_online = ? WHERE employee_id = ? AND service_id = ?', [
+        Number(isOnline), employeeId, serviceId
+      ]);
+      return null;
+    });
+    if (outcome) return res.status(outcome.status).json({ error: outcome.error });
+    const services = await employeeServices([employeeId]);
+    return res.json({ services: services.get(employeeId) });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 // Everything offered to or taken on by this employee, grouped for the dashboard.
 employeeRouter.get('/assignments', async (req, res, next) => {
   try {
-    const rows = await query(
-      `SELECT ra.id, ra.request_id, ra.status, ra.note, ra.assigned_at, ra.responded_at
-       FROM request_assignments ra
-       WHERE ra.employee_id = ?
-         AND (ra.status IN ('pending', 'accepted') OR ra.assigned_at > NOW() - INTERVAL 30 DAY)
-       ORDER BY ra.assigned_at DESC, ra.id DESC
-       LIMIT 100`,
-      [req.user.id]
-    );
-
-    const ids = [...new Set(rows.map((row) => row.request_id))];
-    const requests = ids.length
-      ? await loadRequests(`r.id IN (${ids.map(() => '?').join(',')})`, ids, { limit: 100 })
-      : [];
-    const byId = new Map(requests.map((request) => [request.id, request]));
-
-    const pending = [];
-    const active = [];
-    const history = [];
-    for (const row of rows) {
-      const request = byId.get(row.request_id);
-      if (!request) continue;
-      const { employee, ...visible } = request;
-      const item = {
-        id: row.id,
-        status: row.status,
-        note: row.note,
-        assignedAt: row.assigned_at,
-        respondedAt: row.responded_at,
-        request: visible
-      };
-      if (row.status === 'pending') pending.push(item);
-      else if (row.status === 'accepted' && ['accepted', 'in_progress'].includes(request.status)) active.push(item);
-      else history.push(item);
-    }
-
-    res.json({ pending, active, history });
+    res.json(await loadEmployeeAssignments(req.user.id));
   } catch (error) {
     next(error);
   }
@@ -63,14 +70,24 @@ async function act(req, res, next, change) {
   if (!id) return res.status(404).json({ error: 'Assignment not found' });
   try {
     const outcome = await inTransaction(async (db) => {
-      const [[assignment]] = await db.query(
-        `SELECT ra.id, ra.request_id, ra.status, r.status AS request_status
-         FROM request_assignments ra JOIN service_requests r ON r.id = ra.request_id
-         WHERE ra.id = ? AND ra.employee_id = ? FOR UPDATE`,
+      const [[offer]] = await db.execute('SELECT request_id FROM request_assignments WHERE id = ? AND employee_id = ?', [
+        id, req.user.id
+      ]);
+      if (!offer) return { status: 404, error: 'Assignment not found' };
+
+      // Match the admin's lock order so responses and transfers serialize on the request.
+      const [[request]] = await db.execute(
+        'SELECT status, assigned_employee_id FROM service_requests WHERE id = ? FOR UPDATE', [offer.request_id]
+      );
+      if (request?.assigned_employee_id !== req.user.id) return gone;
+      const [[employee]] = await db.execute('SELECT is_active FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
+      if (!employee?.is_active) return { status: 401, error: 'Sign in again.' };
+      const [[assignment]] = await db.execute(
+        'SELECT id, request_id, status FROM request_assignments WHERE id = ? AND employee_id = ? FOR UPDATE',
         [id, req.user.id]
       );
       if (!assignment) return { status: 404, error: 'Assignment not found' };
-      return change(db, assignment);
+      return change(db, { ...assignment, request_status: request.status });
     });
     if (outcome?.error) return res.status(outcome.status).json({ error: outcome.error });
     return res.json({ ok: true, ...outcome });
@@ -83,7 +100,7 @@ const gone = { status: 409, error: 'This job is no longer assigned to you.' };
 
 employeeRouter.post('/assignments/:id/accept', (req, res, next) =>
   act(req, res, next, async (db, assignment) => {
-    if (assignment.status !== 'pending') return gone;
+    if (assignment.status !== 'pending' || assignment.request_status !== 'assigned') return gone;
     await db.execute("UPDATE request_assignments SET status = 'accepted', responded_at = NOW() WHERE id = ?", [assignment.id]);
     await db.execute("UPDATE service_requests SET status = 'accepted' WHERE id = ?", [assignment.request_id]);
     return { status: 'accepted', requestStatus: 'accepted' };
@@ -92,7 +109,7 @@ employeeRouter.post('/assignments/:id/accept', (req, res, next) =>
 
 employeeRouter.post('/assignments/:id/decline', (req, res, next) =>
   act(req, res, next, async (db, assignment) => {
-    if (assignment.status !== 'pending') return gone;
+    if (assignment.status !== 'pending' || assignment.request_status !== 'assigned') return gone;
     const note = String(req.body?.note || '').trim().slice(0, 255) || null;
     await db.execute(
       "UPDATE request_assignments SET status = 'declined', note = ?, responded_at = NOW() WHERE id = ?",

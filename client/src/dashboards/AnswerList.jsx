@@ -1,9 +1,13 @@
-function LocationValue({ value }) {
+import { formatQuantity, formatRate } from '../api.js';
+import { DRIVER_BOOKING_GROUP_LABELS, formatDistanceRate, formatTripDateTime } from '../driverBooking.js';
+import PickupCredit from '../components/booking/PickupCredit.jsx';
+
+function LocationValue({ value, fullPrecision }) {
   const href = `https://www.google.com/maps?q=${value.lat},${value.lng}`;
   return (
     <>
       <a href={href} target="_blank" rel="noreferrer" className="text-link">
-        {value.lat.toFixed(5)}, {value.lng.toFixed(5)}
+        {fullPrecision ? value.lat : value.lat.toFixed(5)}, {fullPrecision ? value.lng : value.lng.toFixed(5)}
       </a>
       {value.accuracy != null && <span className="muted"> · within {value.accuracy} m</span>}
     </>
@@ -11,18 +15,69 @@ function LocationValue({ value }) {
 }
 
 // Shows a submitted request's answers as label/value rows.
-export default function AnswerList({ answers }) {
-  if (!answers?.length) return <p className="muted">No details were asked for.</p>;
+export default function AnswerList({ request: { answers, driverBookingSnapshot, quote }, dispatch = false }) {
+  const { pricing, trip, choices } = driverBookingSnapshot ?? {};
+  const rider = trip?.riderContact;
+  const digits = (phone) => phone?.replace(/\D/g, '');
+  const visibleAnswers = pricing && rider
+    ? answers?.filter((answer) => answer.key !== 'contact_phone' || digits(answer.value) !== digits(rider.phone))
+    : answers;
+  if (!answers?.length && !driverBookingSnapshot) return <p className="muted">No details were asked for.</p>;
   return (
     <dl className="answers">
-      {answers.map((answer) => (
+      {driverBookingSnapshot && Object.entries(DRIVER_BOOKING_GROUP_LABELS).map(([group, title]) => (
+        <div key={`driver-booking-${group}`}>
+          <dt>{title}</dt>
+          <dd>{choices?.[group]?.label}</dd>
+        </div>
+      ))}
+      {driverBookingSnapshot?.pickupPin && (
+        <div>
+          <dt>Pickup pin</dt>
+          <dd><LocationValue value={driverBookingSnapshot.pickupPin} fullPrecision /></dd>
+        </div>
+      )}
+      {(trip || driverBookingSnapshot?.pickupPin) && <div><dt>Map credits</dt><dd><PickupCredit /></dd></div>}
+      {trip && (
+        <>
+          <div><dt>Pickup address</dt><dd>{trip.pickupAddress}</dd></div>
+          <div><dt>Destination</dt><dd>{trip.destination}</dd></div>
+          {trip.scheduleAt && <div><dt>Scheduled pickup (Hyderabad)</dt><dd>{formatTripDateTime(trip.scheduleAt)}</dd></div>}
+          {choices?.tripType?.id === 'round_trip' && <div><dt>Return to</dt><dd>{trip.pickupAddress}</dd></div>}
+          {trip.returnAt && <div><dt>Return time (Hyderabad)</dt><dd>{formatTripDateTime(trip.returnAt)}</dd></div>}
+          {rider && (
+            <div>
+              <dt>Primary rider</dt>
+              <dd>{rider.name} · <a className="text-link" href={`tel:${rider.phone.replace(/[^\d+]/g, '')}`}>{rider.phone}</a></dd>
+            </div>
+          )}
+        </>
+      )}
+      {visibleAnswers?.map((answer) => (
         <div key={answer.key}>
-          <dt>{answer.label}</dt>
+          <dt>{pricing && answer.key === 'contact_phone' ? 'Backup booking phone' : answer.label}</dt>
           <dd>
             {answer.type === 'location' ? <LocationValue value={answer.value} /> : String(answer.value)}
           </dd>
         </div>
       ))}
+      {pricing && (
+        <>
+          {quote && (
+            <div>
+              <dt>Hourly subtotal</dt>
+              <dd>{formatRate(quote.priceAmount)} · {formatQuantity(quote.quantity, quote.rateUnit)} at {formatRate(quote.rateAmount)} per hour</dd>
+            </div>
+          )}
+          <div><dt>Distance rate</dt><dd>{formatDistanceRate(pricing.ratePerKmPaise)}</dd></div>
+          <div>
+            <dt>Final total</dt>
+            <dd>{dispatch
+              ? 'Confirm the category, billable kilometres, and total by phone or message. Add the hourly subtotal to the distance charge.'
+              : 'Contact dispatch for the confirmed total.'}</dd>
+          </div>
+        </>
+      )}
     </dl>
   );
 }

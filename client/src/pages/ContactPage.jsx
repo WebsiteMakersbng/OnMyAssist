@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
-import { Alert } from '../components/Icons.jsx';
+import { Alert, ArrowRight, Clock, Inbox, Phone, Pin } from '../components/Icons.jsx';
+import './public-pages.css';
 
 const emptyForm = { name: '', email: '', phone: '', serviceSlug: '', message: '' };
 
@@ -12,7 +13,7 @@ export default function ContactPage() {
   const [errors, setErrors] = useState({});
   const [status, setStatus] = useState('idle');
   const [submitError, setSubmitError] = useState('');
-  const [reference, setReference] = useState('');
+  const [receipt, setReceipt] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -47,10 +48,10 @@ export default function ContactPage() {
         method: 'POST',
         body: JSON.stringify(form)
       });
-      setReference(result.reference);
+      setReceipt({ reference: result.reference, email: form.email });
       setStatus('success');
       setForm({ ...emptyForm });
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      document.getElementById('enquiry')?.scrollIntoView();
     } catch (error) {
       if (error.details) setErrors(error.details);
       setSubmitError(error.message);
@@ -61,33 +62,45 @@ export default function ContactPage() {
   const fieldState = (field) => (errors[field] ? 'true' : 'false');
 
   return (
-    <div className="page">
-      <div className="shell">
-        <header className="page-head">
-          <h1>Tell us the job, the date, and the area.</h1>
-          <p>
-            A coordinator reads every enquiry. We reply the same working day with the name of
-            the professional, the rate, and any question we still need answered.
-          </p>
-        </header>
-
-        <div className="contact">
-          <div>
+    <div className="public-page">
+      <div className="catalog-top">
+        <div className="shell catalog-hero contact-hero">
+          <header className="catalog-hero__copy">
+            <p className="catalog-hero__badge"><Phone size={15} /> Contact OnMyAssist</p>
+            <h1>Talk to a coordinator.</h1>
+            <p>Tell us what you need, when you need it, and where in Hyderabad. We’ll reply the same working day with the next steps.</p>
+          </header>
+          <div className="contact-hero__hours">
+            <Clock size={24} />
+            <h2>Coordinator hours</h2>
+            <p>Monday to Saturday, 8am to 9pm</p>
+            <p>Sunday, 9am to 6pm</p>
+            <p className="contact-hero__note">Bookings made after hours are confirmed the next morning.</p>
+          </div>
+        </div>
+      </div>
+      <div className="shell catalog-process">
+        <div className="contact-grid">
+          <section className="contact-panel" id="enquiry" aria-labelledby="enquiry-title">
+            <div className="catalog-heading">
+              <h2 id="enquiry-title">Send an enquiry</h2>
+              {status !== 'success' && <p>Ask about a service or get help with an existing booking.</p>}
+            </div>
             {status === 'success' ? (
               <div className="success" role="status">
                 <h2>Your enquiry is with a coordinator.</h2>
                 <p>
-                  We reply to {form.email || 'your email'} within the working day. If the job is
+                  We reply to {receipt.email} within the working day. If the job is
                   urgent, call the number on this page and quote the reference below.
                 </p>
-                <span className="success__ref">Reference {reference}</span>
+                <span className="success__ref">Reference {receipt.reference}</span>
                 <p style={{ marginTop: 'var(--s-6)' }}>
                   <button
                     type="button"
                     className="btn btn--ghost btn--small"
                     onClick={() => {
                       setStatus('idle');
-                      setReference('');
+                      setReceipt(null);
                     }}
                   >
                     Send another enquiry
@@ -203,37 +216,30 @@ export default function ContactPage() {
                 </div>
               </form>
             )}
-          </div>
+          </section>
 
-          <aside className="contact__aside">
-            <h2>Or call the office.</h2>
-            <ul className="contact__list">
-              <li>
-                <p className="contact__label">Phone</p>
-                <p className="contact__value">
-                  <a href="tel:+914012345678">+91 40 1234 5678</a>
-                </p>
-              </li>
-              <li>
-                <p className="contact__label">Email</p>
-                <p className="contact__value">
-                  <a href="mailto:hello@onmyassist.in">hello@onmyassist.in</a>
-                </p>
-              </li>
-              <li>
-                <p className="contact__label">Office</p>
-                <p className="contact__value">
-                  Road No. 12, Banjara Hills
-                  <br />
-                  Hyderabad 500034
-                </p>
-              </li>
-            </ul>
-
-            <div className="contact__hours">
-              <strong>Coordinator hours</strong>
-              Monday to Saturday, 8am to 9pm. Sunday, 9am to 6pm. A booking made after hours is
-              confirmed the next morning.
+          <aside className="contact-options" aria-labelledby="contact-options-title">
+            <div className="contact-panel">
+              <div className="catalog-heading"><h2 id="contact-options-title">Reach the office</h2></div>
+              <ul className="contact-methods">
+                <li>
+                  <span className="catalog-step"><Phone size={18} /></span>
+                  <div><p>Phone</p><a href="tel:+914012345678">+91 40 1234 5678</a></div>
+                </li>
+                <li>
+                  <span className="catalog-step"><Inbox size={18} /></span>
+                  <div><p>Email</p><a href="mailto:hello@onmyassist.in">hello@onmyassist.in</a></div>
+                </li>
+                <li>
+                  <span className="catalog-step"><Pin size={18} /></span>
+                  <div><p>Office</p><address>Road No. 12, Banjara Hills<br />Hyderabad 500034</address></div>
+                </li>
+              </ul>
+            </div>
+            <div className="contact-panel contact-panel--booking">
+              <h2>Ready to book?</h2>
+              <p>See what’s included and compare rates before you send a request.</p>
+              <Link to="/services" className="text-link">Browse services <ArrowRight size={16} /></Link>
             </div>
           </aside>
         </div>

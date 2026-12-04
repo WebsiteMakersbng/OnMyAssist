@@ -9,23 +9,6 @@ import EmployeeDashboard from '../dashboards/EmployeeDashboard.jsx';
 
 const ROLES = ['customer', 'employee', 'admin'];
 
-const COPY = {
-  customer: {
-    title: 'Welcome back.',
-    message: 'Follow your requests here. A coordinator confirms each booking and names your professional.'
-  },
-  employee: {
-    title: 'Your jobs, at a glance.',
-    message:
-      'Assignments from the office land here. Accept the ones you can take, then start and finish them as you go.'
-  },
-  admin: {
-    title: 'The control desk.',
-    message:
-      'Pick a tile to assign requests, manage your team and areas, or set up services.'
-  }
-};
-
 export default function DashboardPage() {
   const { role, section } = useParams();
   const { token, user, signOut } = useAuth();
@@ -59,36 +42,10 @@ export default function DashboardPage() {
       .finally(() => signOut());
   }
 
-  const copy = COPY[activeRole];
+  if (activeRole === 'admin') {
+    return <AdminDashboard token={token} section={section} user={user} onSignOut={handleSignOut} />;
+  }
 
-  const accountBar = (
-    <div className="account-bar">
-      <p>
-        Signed in as <strong>{user.displayName}</strong> <span className="muted">({user.username})</span>
-      </p>
-      <button type="button" className="btn btn--ghost btn--small" onClick={handleSignOut}>
-        Sign out
-      </button>
-    </div>
-  );
-
-  return (
-    <div className="page">
-      <div className="shell">
-        {/* Sub pages skip the banner so their content starts at the top. */}
-        {!section && (
-          <header className="page-head">
-            <h1>{copy.title}</h1>
-            <p>{copy.message}</p>
-          </header>
-        )}
-
-        {accountBar}
-
-        {activeRole === 'customer' && <CustomerDashboard token={token} />}
-        {activeRole === 'employee' && <EmployeeDashboard token={token} />}
-        {activeRole === 'admin' && <AdminDashboard token={token} section={section} />}
-      </div>
-    </div>
-  );
+  const Dashboard = activeRole === 'customer' ? CustomerDashboard : EmployeeDashboard;
+  return <Dashboard token={token} user={user} onSignOut={handleSignOut} />;
 }

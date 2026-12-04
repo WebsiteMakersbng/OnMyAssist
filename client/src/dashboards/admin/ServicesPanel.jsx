@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FIELD_TYPES, api, formatDuration, formatRate } from '../../api.js';
+import { FIELD_TYPES, api, formatDuration, formatQuantity, formatRate } from '../../api.js';
+import DriverBookingEditor, { bookingSettingsPayload } from './DriverBookingEditor.jsx';
+
 
 const IMAGES = [
   { url: '/images/service-driver.jpg', label: 'Driver' },
@@ -10,8 +12,6 @@ const IMAGES = [
   { url: '/images/service-rental.jpg', label: 'Bikes and scooters' },
   { url: '/images/service-carwash.jpg', label: 'Car wash' }
 ];
-
-const MINUTE_STEPS = Array.from({ length: 12 }, (_, index) => index * 5);
 
 let draftId = 0;
 const nextDraftId = () => `f${++draftId}`;
@@ -24,6 +24,8 @@ function blankService() {
     tagline: '',
     description: '',
     rateAmount: '',
+    rateUnit: 'hour',
+    minimumUnits: 1,
     hours: 1,
     minutes: 0,
     paymentTiming: 'Pay at booking',
@@ -45,12 +47,16 @@ function toDraft(service) {
     tagline: service.tagline,
     description: service.description,
     rateAmount: String(service.rateAmount),
+    rateUnit: service.rateUnit,
+    minimumUnits: service.bookingQuantity?.min ?? 1,
     hours: Math.floor(service.durationMinutes / 60),
     minutes: service.durationMinutes % 60,
     paymentTiming: service.paymentTiming,
     imageUrl: service.imageUrl,
     includesText: service.includes.join('\n'),
     isActive: service.isActive,
+    driverBookingSettings: service.driverBookingSettings,
+    driverServiceRevision: service.driverServiceRevision,
     fields: service.formFields.map((field) => ({
       draftId: nextDraftId(),
       key: field.key,
@@ -68,12 +74,17 @@ function toPayload(draft) {
     category: draft.category,
     tagline: draft.tagline,
     description: draft.description,
-    rateAmount: Number(draft.rateAmount),
-    durationMinutes: Number(draft.hours) * 60 + Number(draft.minutes),
+    rateAmount: draft.rateAmount,
+    rateUnit: draft.rateUnit,
+    durationMinutes: draft.rateUnit === 'session'
+      ? Number(draft.hours) * 60 + Number(draft.minutes)
+      : Number(draft.minimumUnits) * (draft.rateUnit === 'day' ? 1440 : 60),
     paymentTiming: draft.paymentTiming,
     imageUrl: draft.imageUrl,
     includes: draft.includesText.split('\n'),
     isActive: draft.isActive,
+    driverBookingSettings: bookingSettingsPayload(draft.driverBookingSettings),
+    driverServiceRevision: draft.driverServiceRevision,
     formFields: draft.fields.map((field) => ({
       key: field.key,
       label: field.label,
@@ -176,18 +187,19 @@ function FieldBuilder({ fields, onChange }) {
   );
 }
 
-function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel }) {
+function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel, onReload }) {
   const [draft, setDraft] = useState(savedDraft || initial);
   const [errors, setErrors] = useState({});
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
 
   const set = (key) => (event) => {
     const value = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
     setDraft((current) => ({ ...current, [key]: value }));
   };
   const invalid = (key) => (errors[key] ? 'true' : 'false');
-  const totalMinutes = Number(draft.hours) * 60 + Number(draft.minutes);
+  const fixed = draft.rateUnit === 'session';
 
   // Report every change, so the form survives a visit to another dashboard page.
   useEffect(() => onDraft(draft), [draft, onDraft]);
@@ -206,6 +218,22 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel 
     } catch (saveError) {
       setErrors(saveError.details || {});
       setError(saveError.message === 'Validation failed' ? 'Check the highlighted fields.' : saveError.message);
+      setConflict(saveError.code === 'driver_service_conflict');
+      setSaving(false);
+    }
+  }
+
+  async function reloadSaved() {
+    setSaving(true);
+    try {
+      const saved = await onReload(draft.id);
+      setDraft(saved);
+      setError('');
+      setErrors({});
+      setConflict(false);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
       setSaving(false);
     }
   }
@@ -217,6 +245,14 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel 
         <p className="alert" role="alert">
           {error}
         </p>
+      )}
+      {conflict && (
+        <div className="field">
+          <p className="muted">Reloading replaces the values in this form with the latest saved service.</p>
+          <button type="button" className="btn btn--ghost btn--small" onClick={reloadSaved} disabled={saving}>
+            Reload saved service
+          </button>
+        </div>
       )}
 
       <div className="form__row">
@@ -248,32 +284,39 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel 
 
       <div className="form__row form__row--3">
         <div className="field" data-invalid={invalid('rateAmount')}>
-          <label htmlFor="svc-price">Price (₹)</label>
+          <label htmlFor="svc-price">Rate (₹)</label>
           <input id="svc-price" type="number" min="0" step="1" inputMode="numeric" value={draft.rateAmount} onChange={set('rateAmount')} required />
           {errors.rateAmount && <p className="field__error">{errors.rateAmount}</p>}
         </div>
-        <div className="field" data-invalid={invalid('durationMinutes')}>
-          <label htmlFor="svc-hours">Hours</label>
-          <input id="svc-hours" type="number" min="0" max="24" value={draft.hours} onChange={set('hours')} />
-        </div>
-        <div className="field" data-invalid={invalid('durationMinutes')}>
-          <label htmlFor="svc-minutes">Minutes</label>
-          <select id="svc-minutes" value={draft.minutes} onChange={set('minutes')}>
-            {MINUTE_STEPS.map((step) => (
-              <option key={step} value={step}>
-                {step}
-              </option>
-            ))}
+        <div className="field" data-invalid={invalid('rateUnit')}>
+          <label htmlFor="svc-rate-unit">Pricing unit</label>
+          <select id="svc-rate-unit" value={draft.rateUnit} onChange={set('rateUnit')}>
+            <option value="hour">Per hour</option>
+            <option value="day">Per day</option>
+            {initial.rateUnit === 'session' && <option value="session">Per session</option>}
           </select>
+          {errors.rateUnit && <p className="field__error">{errors.rateUnit}</p>}
         </div>
-      </div>
-      <p className="form__hint">
-        {errors.durationMinutes ? (
-          <span className="field__error">{errors.durationMinutes}</span>
-        ) : (
-          <>Customers will see <strong>{formatRate(draft.rateAmount || 0)}</strong> for <strong>{formatDuration(totalMinutes)}</strong>.</>
+        {!fixed && (
+          <div className="field" data-invalid={invalid('durationMinutes')}>
+            <label htmlFor="svc-minimum">Minimum {draft.rateUnit}s</label>
+            <input id="svc-minimum" type="number" min="1" step="1" value={draft.minimumUnits} onChange={set('minimumUnits')} required />
+          </div>
         )}
-      </p>
+      </div>
+      {fixed && (
+        <div className="form__row">
+          <div className="field" data-invalid={invalid('durationMinutes')}>
+            <label htmlFor="svc-hours">Hours</label>
+            <input id="svc-hours" type="number" min="0" max="24" value={draft.hours} onChange={set('hours')} />
+          </div>
+          <div className="field" data-invalid={invalid('durationMinutes')}>
+            <label htmlFor="svc-minutes">Minutes</label>
+            <input id="svc-minutes" type="number" min="0" max="59" value={draft.minutes} onChange={set('minutes')} />
+          </div>
+        </div>
+      )}
+      {errors.durationMinutes && <p className="field__error">{errors.durationMinutes}</p>}
 
       <div className="form__row">
         <div className="field">
@@ -301,6 +344,20 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel 
 
       <FieldBuilder fields={draft.fields} onChange={(fields) => setDraft((current) => ({ ...current, fields }))} />
       {errors.formFields && <p className="field__error">{errors.formFields}</p>}
+
+      {draft.driverBookingSettings && (
+        <DriverBookingEditor
+          settings={draft.driverBookingSettings}
+          errors={errors}
+          onChange={(group, value) => {
+            setErrors((current) => ({ ...current, [`driverBookingSettings.${group}`]: undefined }));
+            setDraft((current) => ({
+              ...current,
+              driverBookingSettings: { ...current.driverBookingSettings, [group]: value }
+            }));
+          }}
+        />
+      )}
 
       <label className="check" style={{ marginTop: 'var(--s-6)' }}>
         <input type="checkbox" checked={draft.isActive} onChange={set('isActive')} />
@@ -364,10 +421,18 @@ export default function ServicesPanel({ token, editing, setEditing, draftRef }) 
     open(null);
   }
 
+  async function reloadService(id) {
+    const { services: latest } = await api('/admin/services', { token });
+    setServices(latest);
+    const service = latest.find((item) => item.id === id);
+    if (!service) throw new Error('This service was deleted.');
+    return toDraft(service);
+  }
+
   return (
     <section className="dash-section">
       <div className="dash-section__head">
-        <h2>Services</h2>
+        <h2>Service catalog</h2>
         {!editing && (
           <button type="button" className="btn btn--small" onClick={() => open(blankService())}>
             New service
@@ -385,6 +450,7 @@ export default function ServicesPanel({ token, editing, setEditing, draftRef }) 
           onDraft={keepDraft}
           token={token}
           onSaved={handleSaved}
+          onReload={reloadService}
           onCancel={() => open(null)}
         />
       )}
@@ -399,7 +465,8 @@ export default function ServicesPanel({ token, editing, setEditing, draftRef }) 
                 <strong>{service.name}</strong>
                 {!service.isActive && <span className="badge">Hidden</span>}
                 <p className="muted">
-                  {formatRate(service.rateAmount)} · {formatDuration(service.durationMinutes)} ·{' '}
+                  {formatRate(service.rateAmount)} / {service.rateUnit} ·{' '}
+                  {service.bookingQuantity ? `${formatQuantity(service.bookingQuantity.min, service.rateUnit)} minimum` : formatDuration(service.durationMinutes)} ·{' '}
                   {service.formFields.length} field{service.formFields.length === 1 ? '' : 's'}
                 </p>
               </div>

@@ -49,13 +49,16 @@ function ScrollAndTitle() {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
+  const isDashboard = /^\/dashboard\/(?:admin|customer|employee)(?:\/|$)/i.test(pathname);
+
   return (
     <>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
       <ScrollAndTitle />
-      <Header />
+      {!isDashboard && <Header />}
       <main id="main">
         <Routes>
           <Route path="/" element={<HomePage />} />
@@ -68,7 +71,7 @@ export default function App() {
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </main>
-      <Footer />
+      {!isDashboard && <Footer />}
     </>
   );
 }

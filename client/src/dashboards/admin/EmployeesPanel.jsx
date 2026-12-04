@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../api.js';
 
 function AreaSelect({ id, value, areas, onChange }) {
@@ -17,8 +17,30 @@ function AreaSelect({ id, value, areas, onChange }) {
   );
 }
 
-function AddEmployeeForm({ areas, token, onAdded }) {
-  const blank = { displayName: '', username: '', password: '', phone: '', areaId: '' };
+function ServiceEligibility({ services, serviceIds, onChange, error }) {
+  return (
+    <fieldset className="staff-services" aria-describedby={error ? 'staff-services-error' : undefined}>
+      <legend>Eligible services</legend>
+      {services.length === 0 && <p className="muted">Add a service before assigning eligibility.</p>}
+      {services.map((service) => (
+        <label key={service.id} className="check">
+          <input
+            type="checkbox"
+            checked={serviceIds.includes(service.id)}
+            onChange={(event) => onChange(event.target.checked
+              ? [...serviceIds, service.id]
+              : serviceIds.filter((id) => id !== service.id))}
+          />
+          {service.name}{!service.isActive && ' (inactive)'}
+        </label>
+      ))}
+      {error && <p className="field__error" id="staff-services-error">{error}</p>}
+    </fieldset>
+  );
+}
+
+function AddEmployeeForm({ areas, services, token, onAdded, onCancel }) {
+  const blank = { displayName: '', username: '', password: '', phone: '', areaId: '', serviceIds: [] };
   const [draft, setDraft] = useState(blank);
   const [errors, setErrors] = useState({});
   const [error, setError] = useState('');
@@ -33,7 +55,8 @@ function AddEmployeeForm({ areas, token, onAdded }) {
     setError('');
     setErrors({});
     try {
-      const payload = { displayName: draft.displayName, username: draft.username, password: draft.password };
+      const { displayName, username, password, serviceIds } = draft;
+      const payload = { displayName, username, password, serviceIds };
       if (draft.phone) payload.phone = draft.phone;
       if (draft.areaId) payload.areaId = Number(draft.areaId);
       const data = await api('/admin/employees', { method: 'POST', token, body: JSON.stringify(payload) });
@@ -63,14 +86,14 @@ function AddEmployeeForm({ areas, token, onAdded }) {
         </div>
         <div className="field" data-invalid={invalid('username')}>
           <label htmlFor="emp-username">Username</label>
-          <input id="emp-username" value={draft.username} onChange={set('username')} required />
+          <input id="emp-username" autoComplete="off" value={draft.username} onChange={set('username')} required />
           {errors.username && <p className="field__error">{errors.username}</p>}
         </div>
       </div>
       <div className="form__row">
         <div className="field" data-invalid={invalid('password')}>
           <label htmlFor="emp-password">Password</label>
-          <input id="emp-password" type="password" value={draft.password} onChange={set('password')} required />
+          <input id="emp-password" type="password" autoComplete="new-password" value={draft.password} onChange={set('password')} required />
           {errors.password && <p className="field__error">{errors.password}</p>}
         </div>
         <div className="field" data-invalid={invalid('phone')}>
@@ -82,20 +105,30 @@ function AddEmployeeForm({ areas, token, onAdded }) {
         </div>
       </div>
       <AreaSelect id="emp-area" value={draft.areaId} areas={areas} onChange={set('areaId')} />
+      <ServiceEligibility
+        services={services}
+        serviceIds={draft.serviceIds}
+        onChange={(serviceIds) => setDraft((current) => ({ ...current, serviceIds }))}
+        error={errors.serviceIds}
+      />
       <div className="form__submit">
         <button type="submit" className="btn" disabled={saving}>
           {saving ? 'Saving…' : 'Create employee'}
+        </button>
+        <button type="button" className="btn btn--ghost" onClick={onCancel} disabled={saving}>
+          Cancel
         </button>
       </div>
     </form>
   );
 }
 
-function EditEmployeeForm({ employee, areas, token, onSaved, onCancel }) {
+function EditEmployeeForm({ employee, areas, services, token, onSaved, onCancel }) {
   const [draft, setDraft] = useState({
     displayName: employee.displayName,
     phone: employee.phone || '',
     areaId: employee.area ? String(employee.area.id) : '',
+    serviceIds: employee.serviceIds || [],
     isActive: employee.isActive,
     password: ''
   });
@@ -119,6 +152,7 @@ function EditEmployeeForm({ employee, areas, token, onSaved, onCancel }) {
         displayName: draft.displayName,
         phone: draft.phone,
         areaId: draft.areaId ? Number(draft.areaId) : null,
+        serviceIds: draft.serviceIds,
         isActive: draft.isActive
       };
       if (draft.password) payload.password = draft.password;
@@ -157,16 +191,22 @@ function EditEmployeeForm({ employee, areas, token, onSaved, onCancel }) {
         </div>
       </div>
       <AreaSelect id={`emp-${employee.id}-area`} value={draft.areaId} areas={areas} onChange={set('areaId')} />
+      <ServiceEligibility
+        services={services}
+        serviceIds={draft.serviceIds}
+        onChange={(serviceIds) => setDraft((current) => ({ ...current, serviceIds }))}
+        error={errors.serviceIds}
+      />
       <div className="field" data-invalid={invalid('password')}>
         <label htmlFor={`emp-${employee.id}-password`}>
           New password <span className="hint">(leave blank to keep current)</span>
         </label>
-        <input id={`emp-${employee.id}-password`} type="password" value={draft.password} onChange={set('password')} />
+        <input id={`emp-${employee.id}-password`} type="password" autoComplete="new-password" value={draft.password} onChange={set('password')} />
         {errors.password && <p className="field__error">{errors.password}</p>}
       </div>
       <label className="check">
         <input type="checkbox" checked={draft.isActive} onChange={set('isActive')} />
-        Active (can be assigned new jobs)
+        Account active
       </label>
       <div className="form__submit">
         <button type="submit" className="btn" disabled={saving}>
@@ -181,66 +221,71 @@ function EditEmployeeForm({ employee, areas, token, onSaved, onCancel }) {
 }
 
 // Manage employees: list with job load, add form, and inline edit.
-export default function EmployeesPanel({ token }) {
-  const [employees, setEmployees] = useState(null);
+export default function EmployeesPanel({ token, monitor }) {
+  const { employees, employeesLoaded, replaceEmployee } = monitor;
   const [areas, setAreas] = useState([]);
+  const [services, setServices] = useState(null);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState(null);
 
-  const load = useCallback(() => {
-    Promise.all([api('/admin/employees', { token }), api('/admin/areas', { token })])
-      .then(([employeeData, areaData]) => {
-        setEmployees(employeeData.employees);
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { token, signal: controller.signal };
+    Promise.all([api('/admin/areas', options), api('/admin/services', options)])
+      .then(([areaData, serviceData]) => {
+        if (controller.signal.aborted) return;
         setAreas(areaData.areas);
+        setServices(serviceData.services);
       })
-      .catch((loadError) => setError(loadError.message));
+      .catch((loadError) => {
+        if (!controller.signal.aborted) setError(loadError.message);
+      });
+    return () => controller.abort();
   }, [token]);
 
-  useEffect(load, [load]);
-
-  function upsert(employee) {
-    setEmployees((current) =>
-      current.some((item) => item.id === employee.id)
-        ? current.map((item) => (item.id === employee.id ? employee : item))
-        : [...current, employee]
-    );
+  function handleSaved(employee) {
+    replaceEmployee(employee);
     setEditingId(null);
     setAdding(false);
   }
 
+  const isReady = employeesLoaded && services !== null;
+  const panelError = error || monitor.error;
+
   return (
     <section className="dash-section">
       <div className="dash-section__head">
-        <h2>Employees</h2>
-        {!adding && !editingId && (
+        <h2>Employee roster</h2>
+        {isReady && !adding && !editingId && (
           <button type="button" className="btn btn--small" onClick={() => setAdding(true)}>
             Add employee
           </button>
         )}
       </div>
 
-      {error && (
+      {panelError && (
         <p className="alert" role="alert">
-          {error}
+          {panelError}
         </p>
       )}
 
-      {adding && <AddEmployeeForm areas={areas} token={token} onAdded={upsert} />}
-      {editingId && employees && (
+      {adding && <AddEmployeeForm areas={areas} services={services} token={token} onAdded={handleSaved} onCancel={() => setAdding(false)} />}
+      {editingId && employeesLoaded && (
         <EditEmployeeForm
           key={editingId}
           employee={employees.find((item) => item.id === editingId)}
           areas={areas}
+          services={services}
           token={token}
-          onSaved={upsert}
+          onSaved={handleSaved}
           onCancel={() => setEditingId(null)}
         />
       )}
 
-      {!employees && !error && <p className="loading-note">Loading employees…</p>}
+      {!isReady && !panelError && <p className="loading-note">Loading employees…</p>}
 
-      {employees && !adding && !editingId && (
+      {employeesLoaded && !adding && !editingId && (
         <ul className="emp-list">
           {employees.map((employee) => (
             <li key={employee.id} className="emp-row">
@@ -255,11 +300,17 @@ export default function EmployeesPanel({ token }) {
                 {employee.phone ? ` · ${employee.phone}` : ''} · {employee.pendingJobs} pending ·{' '}
                 {employee.activeJobs} active
               </p>
+              <p className="muted emp-row__meta">
+                {employee.services?.length
+                  ? employee.services.map((service) => `${service.name} (${!service.isActive ? 'inactive' : employee.isActive && service.isOnline ? 'online' : 'offline'})`).join(' · ')
+                  : 'No eligible services'}
+              </p>
               <div className="emp-row__actions">
                 <button
                   type="button"
                   className="btn btn--ghost btn--small"
                   onClick={() => setEditingId(employee.id)}
+                  disabled={!isReady}
                 >
                   Edit
                 </button>

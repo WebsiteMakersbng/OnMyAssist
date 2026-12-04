@@ -1,0 +1,119 @@
+.login-page {
+  padding-block: clamp(24px, 6vw, 76px);
+  background: var(--bg-soft);
+}
+
+.login-card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas: "aside form";
+  gap: clamp(12px, 2vw, 24px);
+  padding: clamp(12px, 2vw, 24px);
+  margin-inline: auto;
+  max-width: 990px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg);
+  box-shadow: var(--shadow-lg);
+}
+
+.login-card__form {
+  grid-area: form;
+  align-self: center;
+  padding: clamp(10px, 2.6vw, 32px);
+}
+
+.login-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: var(--s-6);
+  padding: 4px;
+  border-radius: var(--radius-control);
+  background: var(--bg-soft);
+}
+
+.login-tab {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px 2px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: clamp(0.75rem, 1.5vw, 0.875rem);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.login-tab:hover,
+.login-tab[aria-selected='true'] {
+  border-color: var(--line);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.login-tab[aria-selected='true'] {
+  box-shadow: var(--shadow-sm);
+}
+
+.login-card__submit .btn {
+  justify-content: space-between;
+  width: 100%;
+}
+
+.login-card__aside {
+  grid-area: aside;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: center;
+  text-align: right;
+  min-height: 340px;
+  overflow: hidden;
+  padding: clamp(22px, 4vw, 42px);
+  border-radius: 18px;
+  background: radial-gradient(ellipse at 88% 100%, var(--deep-2), transparent 72%), var(--ink);
+  color: var(--text-invert);
+}
+
+.login-card__motion {
+  min-width: 0;
+}
+
+.login-card__motion video {
+  display: block;
+  width: min(100%, 350px);
+  height: auto;
+  margin-inline: auto;
+  border-radius: var(--radius-control);
+  background: var(--bg);
+}
+
+.login-card__motion-toggle {
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-invert-muted);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.login-card__motion-toggle:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 740px) {
+  .login-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "form" "aside";
+    max-width: 520px;
+  }
+
+  .login-card__aside {
+    min-height: 0;
+  }
+
+}

@@ -11,6 +11,7 @@ for (const key of required) {
 export const config = {
   env: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 4000),
+  trustedProxies: (process.env.TRUSTED_PROXY_IPS || '').split(',').map((entry) => entry.trim()).filter(Boolean),
   corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:5180')
     .split(',')
     .map((origin) => origin.trim())

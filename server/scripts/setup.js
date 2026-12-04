@@ -156,6 +156,14 @@ async function migrate() {
     await pool.query('ALTER TABLE services ADD COLUMN form_fields JSON NULL AFTER includes');
     console.log('Added services.form_fields');
   }
+  if (!present.has('driver_booking_settings')) {
+    await pool.query('ALTER TABLE services ADD COLUMN driver_booking_settings JSON NULL');
+  }
+  for (const column of ['driver_service_revision', 'driver_booking_revision']) {
+    if (!present.has(column)) {
+      await pool.query(`ALTER TABLE services ADD COLUMN ${column} INT UNSIGNED NOT NULL DEFAULT 1`);
+    }
+  }
 
   for (const [slug, fields] of Object.entries(defaultFormFields)) {
     const [result] = await pool.execute(
@@ -202,6 +210,12 @@ async function migrateStaff() {
   }
 
   const requests = await columnsOf('service_requests');
+  if (!requests.has('driver_booking_snapshot')) {
+    await pool.query('ALTER TABLE service_requests ADD COLUMN driver_booking_snapshot JSON NULL');
+  }
+  if (!requests.has('quote')) {
+    await pool.query('ALTER TABLE service_requests ADD COLUMN quote JSON NULL AFTER duration_minutes');
+  }
   if (!requests.has('area_id')) {
     await pool.query('ALTER TABLE service_requests ADD COLUMN area_id INT UNSIGNED NULL AFTER answers');
   }

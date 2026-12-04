@@ -37,7 +37,12 @@ export default function Header() {
   }, [open]);
 
   return (
-    <header className="header" data-scrolled={scrolled}>
+    <header
+      className="header"
+      data-home={location.pathname === '/'}
+      data-scrolled={scrolled}
+      data-menu-open={open}
+    >
       <div className="shell header__inner">
         <Wordmark />
 

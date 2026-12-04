@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, formatDuration, formatRate } from '../api.js';
+import { api, bookingQuote, formatDuration, formatQuantity, formatRate } from '../api.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { useAreas } from '../useAreas.js';
 import { useServices } from '../useServices.js';
+import { structuredTripFields } from '../../../shared/driver-trip.mjs';
+import { formatDistanceRate } from '../driverBooking.js';
+import DriverTripFields from '../components/booking/DriverTripFields.jsx';
+import { changedTerms, reviewTerms, selectedCategory, syncDriverDraft, tripPayload } from '../components/booking/driverDraft.js';
 import LoginDialog from '../components/LoginDialog.jsx';
 import ServiceFields from '../components/ServiceFields.jsx';
 import Review from '../components/booking/Review.jsx';
@@ -12,7 +16,9 @@ import StepBar from '../components/booking/StepBar.jsx';
 import { buildSteps, clearDraft, readDraft, saveDraft } from '../components/booking/steps.js';
 import { ArrowRight, Check, Phone } from '../components/Icons.jsx';
 
-function ServiceSummary({ service }) {
+const EMPTY_ANSWERS = {};
+
+function ServiceSummary({ service, quote, distanceRate }) {
   return (
     <aside className="book__aside">
       <figure className="book__photo">
@@ -26,8 +32,11 @@ function ServiceSummary({ service }) {
         <p>{service.description}</p>
         <dl className="book__facts">
           <div>
-            <dt>Booking length</dt>
-            <dd>{formatDuration(service.durationMinutes)}</dd>
+            <dt>{service.bookingQuantity ? 'Minimum booking' : 'Booking length'}</dt>
+            <dd>{service.bookingQuantity
+              ? formatQuantity(service.bookingQuantity.min, service.rateUnit)
+              : formatDuration(service.durationMinutes)}
+            </dd>
           </div>
           <div>
             <dt>Rate</dt>
@@ -35,7 +44,17 @@ function ServiceSummary({ service }) {
               {formatRate(service.rateAmount)} / {service.rateUnit}
             </dd>
           </div>
+          {quote && (
+            <div>
+              <dt>{service.driverBookingMode === 'structured' ? 'Hourly subtotal' : 'Booking total'}</dt>
+              <dd>{formatRate(quote.priceAmount)}</dd>
+            </div>
+          )}
+          {distanceRate != null && (
+            <div><dt>Distance rate</dt><dd>{formatDistanceRate(distanceRate)}</dd></div>
+          )}
         </dl>
+        {distanceRate != null && <p className="hint">Dispatch will confirm the total by phone or message.</p>}
         {service.includes.length > 0 && (
           <ul className="includes">
             {service.includes.map((item) => (
@@ -64,15 +83,35 @@ function BookingFlow({ services, areas }) {
 
   const [draft] = useState(readDraft);
   const [areaId, setAreaId] = useState(draft.areaId || '');
-  const [answers, setAnswers] = useState(draft.answers || {});
+  const [entries, setEntries] = useState(() => ({
+    [draft.slug]: { answers: draft.answers, quantity: draft.quantity, driver: draft.driver }
+  }));
   const [progress, setProgress] = useState({ slug: draft.slug, index: draft.reached || 0 });
   const [errors, setErrors] = useState({});
   const [problem, setProblem] = useState(null);
   const [sending, setSending] = useState(false);
   const [askLogin, setAskLogin] = useState(false);
+  const [serviceUpdates, setServiceUpdates] = useState({});
 
   const named = services.find((entry) => entry.slug === params.get('service'));
-  const service = named || services.find((entry) => entry.slug === draft.slug) || services[0];
+  const baseService = named || services.find((entry) => entry.slug === draft.slug) || services[0];
+  const service = serviceUpdates[baseService.slug] ?? baseService;
+  const {
+    answers = EMPTY_ANSWERS, quantity = service.bookingQuantity?.min ?? 1, driver: savedDriver
+  } = entries[service.slug] || {};
+  const settings = service.driverBookingSettings;
+  const homeDate = params.get('date');
+  const driver = useMemo(() => {
+    if (service.driverBookingMode !== 'structured') return null;
+    return settings === savedDriver?.settings && !homeDate
+      ? savedDriver
+      : syncDriverDraft(savedDriver, answers, settings, homeDate);
+  }, [service.driverBookingMode, savedDriver, answers, settings, homeDate]);
+  const unavailable = service.driverBookingMode === 'unavailable';
+  const quote = bookingQuote(service, quantity);
+  const category = selectedCategory(driver);
+  const terms = driver && reviewTerms(quote, category);
+  const previousReview = driver?.previousReview ?? (changedTerms(driver?.reviewed, terms) ? driver.reviewed : null);
   const steps = buildSteps(service, areas);
   const last = steps.length - 1;
 
@@ -83,11 +122,20 @@ function BookingFlow({ services, areas }) {
   const current = Math.max(0, Math.min(wanted, reached));
   const step = steps[current];
 
+  const inFlight = useRef(false);
   const formRef = useRef(null);
   const headingRef = useRef(null);
   const shownStep = useRef(step.id);
   const visit = useRef(location.key);
   visit.current = location.key;
+
+  function updateEntry(update) {
+    setEntries((entered) => ({ ...entered, [service.slug]: update(entered[service.slug] || {}) }));
+  }
+
+  function setAnswer(key, value) {
+    updateEntry((entry) => ({ ...entry, answers: { ...entry.answers, [key]: value } }));
+  }
 
   // An area or date picked on the home page fills the form, then leaves the address.
   useEffect(() => {
@@ -96,7 +144,13 @@ function BookingFlow({ services, areas }) {
     if (!area && !date) return;
     if (area) setAreaId(area);
     const dateField = service.formFields.find((field) => field.type === 'date');
-    if (date && dateField) setAnswers((entered) => ({ ...entered, [dateField.key]: date }));
+    if (date && settings) {
+      updateEntry((entry) => ({
+        ...entry, driver: syncDriverDraft(entry.driver, entry.answers ?? EMPTY_ANSWERS, settings, date)
+      }));
+    }
+    else if (date && dateField && !unavailable) setAnswer(dateField.key, date);
+    else if (date && unavailable) return;
     setParams(
       (next) => {
         next.delete('area');
@@ -105,17 +159,18 @@ function BookingFlow({ services, areas }) {
       },
       { replace: true }
     );
-  }, [params, service, setParams]);
+  }, [params, service, setParams, settings, unavailable]);
 
   useEffect(() => {
-    saveDraft({ slug: service.slug, areaId, answers, reached });
-  }, [service.slug, areaId, answers, reached]);
+    if (unavailable && draft.slug !== service.slug) return;
+    saveDraft({ slug: service.slug, areaId, answers, quantity, reached, driver: driver ?? savedDriver });
+  }, [service.slug, areaId, answers, quantity, reached, driver, savedDriver, unavailable, draft.slug]);
 
   function focusProblem() {
     const field = formRef.current?.querySelector('[data-invalid="true"]');
     if (!field) return false;
     field.scrollIntoView({ block: 'center' });
-    field.querySelector('input, select, textarea')?.focus({ preventScroll: true });
+    field.querySelector('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true });
     return true;
   }
 
@@ -123,7 +178,7 @@ function BookingFlow({ services, areas }) {
   useEffect(() => {
     if (shownStep.current === step.id) return;
     shownStep.current = step.id;
-    setSending(false);
+    setAskLogin(false);
     if (focusProblem()) return;
     headingRef.current?.focus({ preventScroll: true });
     window.scrollTo({ top: 0 });
@@ -164,7 +219,10 @@ function BookingFlow({ services, areas }) {
   const booking = () => ({
     serviceId: service.id,
     areaId: areaId ? Number(areaId) : undefined,
-    answers
+    quantity,
+    answers: driver
+      ? Object.fromEntries(Object.entries(answers).filter(([key]) => !structuredTripFields.has(key)))
+      : answers
   });
 
   const clearError = (key) => {
@@ -181,98 +239,191 @@ function BookingFlow({ services, areas }) {
     const next = current + 1;
     setErrors({});
     setProblem(null);
-    setSending(false);
     setProgress({ slug: service.slug, index: Math.max(reached, next) });
     go(next);
   }
 
+  const ownsError = (page, key) => page.keys.includes(key) || (page.asksTrip && key.startsWith('driverBooking.'));
+
   // Shows the server's complaints, on whichever page holds the first of them.
-  function showProblem(failure) {
+  function showProblem(failure, navigation) {
     const details = failure.details || {};
-    const found = steps.findIndex((entry) => entry.keys.some((key) => details[key]));
+    const found = steps.findIndex((entry) => Object.keys(details).some((key) => ownsError(entry, key)));
     const target = found < 0 ? current : found;
     setErrors(details);
-    setProblem({ step: steps[target].id, message: failure.message });
-    setSending(false);
-    if (target !== current) go(target);
+    setProblem({ step: steps[target].id, message: failure.message, code: failure.code });
+    if (target !== current) go(target, navigation);
     else window.requestAnimationFrame(focusProblem);
   }
 
-  async function send(activeToken) {
-    setAskLogin(false);
-    setSending(true);
-    setProblem(null);
-    try {
-      const result = await api('/customer/requests', {
-        method: 'POST',
-        token: activeToken,
-        body: JSON.stringify(booking())
-      });
-      clearDraft();
-      navigate('/dashboard/customer', { state: { submitted: result.request } });
-    } catch (failure) {
-      // The session ended (it expired, or the server restarted): sign in again.
-      if (failure.status === 401 || failure.status === 403) {
-        signOut();
-        setSending(false);
-        setAskLogin(true);
-        return;
-      }
-      showProblem(failure);
-    }
+  function changeDriver(update) {
+    updateEntry((entry) => ({ ...entry, driver: update(entry.driver?.settings === settings ? entry.driver : driver) }));
   }
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-    if (sending) return;
+  function requireLocation(nextDriver, navigation) {
+    const details = Object.fromEntries(nextDriver.pending.map((key) => [
+      `driverBooking.${key}`,
+      key === 'pickupPin' ? 'Review your pickup details.' : nextDriver.choices[key]
+        ? 'This option changed. Confirm it or choose another.'
+        : 'Your previous option is unavailable. Choose again.'
+    ]));
+    showProblem({ message: 'Check the updated booking options.', details }, navigation);
+  }
+
+  function saveReview(nextDriver, checked, previous = null) {
+    updateEntry((entry) => ({ ...entry, driver: { ...nextDriver, reviewed: checked, previousReview: previous } }));
+  }
+
+  async function runBooking(activeToken) {
+    if (inFlight.current) return;
     if (step.id === 'service') {
       advance();
       return;
     }
+    if (unavailable) return;
+    if (driver?.pending.length) {
+      requireLocation(driver);
+      return;
+    }
 
     const startedOn = visit.current;
+    const stillHere = () => visit.current === startedOn;
+    const reviewing = step.id === 'review';
+    const enteringReview = current + 1 === last;
+    const request = booking();
+    const tokenForSend = activeToken || (user?.role === 'customer' ? token : null);
+    let nextDriver = driver;
+    let nextQuote = quote;
+    async function refreshService() {
+      const { services: latestServices } = await api('/services');
+      if (!stillHere()) return null;
+      const latest = latestServices.find(({ id }) => id === service.id);
+      if (!latest) throw new Error('That service is no longer offered.');
+      setServiceUpdates((current) => ({ ...current, [service.slug]: latest }));
+      return latest;
+    }
+
+    inFlight.current = true;
     setSending(true);
+    setAskLogin(false);
     setProblem(null);
-    let failure = null;
+
     try {
-      // The server checks the whole booking; each page only acts on its own fields.
-      await api('/booking/check', { method: 'POST', body: JSON.stringify(booking()) });
-    } catch (checkFailure) {
-      failure = checkFailure;
-    }
-    // The visitor moved elsewhere while we were waiting.
-    if (visit.current !== startedOn) {
-      setSending(false);
-      return;
-    }
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const currentRequest = nextDriver ? { ...request, driverBooking: tripPayload(nextDriver) } : request;
+        try {
+          const checked = await api('/booking/check', {
+            method: 'POST',
+            body: JSON.stringify(!nextDriver && reviewing ? { ...currentRequest, quote } : currentRequest)
+          });
+          if (!stillHere()) return;
+          const checkedTerms = nextDriver && reviewTerms(checked.quote, selectedCategory(nextDriver), checked.ratePerKmPaise);
+          if (reviewing && changedTerms(terms, checkedTerms)) {
+            // The hourly setup can change without a booking settings revision.
+            if (!await refreshService()) return;
+            saveReview(nextDriver, checkedTerms, previousReview ?? terms);
+            setProblem({ step: 'review', message: 'Review the current booking terms and send again.' });
+            return;
+          }
 
-    if (step.id !== 'review') {
-      const own = step.keys.filter((key) => failure?.details?.[key]);
-      if (failure && !failure.details) {
-        showProblem(failure);
-      } else if (own.length) {
-        showProblem({
-          message: 'Check the highlighted fields.',
-          details: Object.fromEntries(own.map((key) => [key, failure.details[key]]))
-        });
-      } else {
-        advance();
+          if (!reviewing) {
+            if (enteringReview && nextDriver) {
+              if (changedTerms(reviewTerms(nextQuote, selectedCategory(nextDriver)), checkedTerms) && !await refreshService()) return;
+              saveReview(nextDriver, checkedTerms, previousReview ??
+                (changedTerms(driver?.reviewed, checkedTerms) ? driver.reviewed : null));
+            }
+            advance();
+            return;
+          }
+
+          if (nextDriver) saveReview(nextDriver, checkedTerms);
+          if (!tokenForSend) {
+            setAskLogin(true);
+            return;
+          }
+
+          const result = await api('/customer/requests', {
+            method: 'POST',
+            token: tokenForSend,
+            body: JSON.stringify({
+              ...currentRequest,
+              quote: checked.quote,
+              ...(nextDriver && { ratePerKmPaise: checked.ratePerKmPaise })
+            })
+          });
+          clearDraft();
+          navigate('/dashboard/customer', { state: { submitted: result.request } });
+          return;
+        } catch (failure) {
+          if (!stillHere()) return;
+          if (failure.code === 'driver_booking_review_required' && nextDriver) {
+            const latest = await refreshService();
+            if (latest?.driverBookingMode !== 'structured') return;
+            updateEntry((entry) => ({ ...entry, quantity }));
+            nextDriver = syncDriverDraft(nextDriver, answers, latest.driverBookingSettings);
+            nextQuote = bookingQuote(latest, quantity);
+            const updatedTerms = reviewTerms(nextQuote, selectedCategory(nextDriver));
+            const before = reviewing ? terms : driver?.reviewed;
+            const changed = changedTerms(before, updatedTerms);
+            saveReview(nextDriver, updatedTerms, changed ? previousReview ?? before : previousReview);
+            if (nextDriver.pending.length) {
+              requireLocation(nextDriver);
+              return;
+            }
+            if (!nextQuote) {
+              showProblem({
+                message: 'The minimum or maximum booking length changed.',
+                details: { bookingQuantity: 'Choose a booking length within the updated limits.' }
+              });
+              return;
+            }
+            if (reviewing && changed) {
+              setProblem({ step: 'review', message: 'Review the current booking terms and send again.' });
+              return;
+            }
+            continue;
+          }
+          if (nextDriver && failure.details?.bookingQuantity && (reviewing || enteringReview || step.asksQuantity)) {
+            if (!await refreshService()) return;
+            updateEntry((entry) => ({ ...entry, quantity }));
+            showProblem(failure);
+          } else if (failure.status === 401 || failure.status === 403) {
+            signOut();
+            setAskLogin(true);
+          } else if (!reviewing && failure.details && !(enteringReview && nextDriver)) {
+            const own = Object.entries(failure.details).filter(([key]) => ownsError(step, key));
+            if (own.length) {
+              showProblem({ message: 'Check the highlighted fields.', details: Object.fromEntries(own) });
+            } else advance();
+          } else showProblem(failure);
+          return;
+        }
       }
-      return;
-    }
-
-    if (failure) {
-      showProblem(failure);
-    } else if (token && user?.role === 'customer') {
-      send(token);
-    } else {
+      showProblem({ message: 'Booking settings changed again. Try once more to check the current terms.' });
+    } catch (failure) {
+      if (stillHere()) showProblem(failure);
+    } finally {
+      inFlight.current = false;
       setSending(false);
-      setAskLogin(true);
     }
   }
 
+  function handleSubmit(event) {
+    event.preventDefault();
+    runBooking();
+  }
+
+  useEffect(() => {
+    if (!driver || step.id === 'service' || step.asksTrip) return;
+    if (driver.pending.length) requireLocation(driver, { replace: true });
+    else if (step.id === 'review' && !quote) {
+      showProblem({ message: 'Check your booking length.', details: { bookingQuantity: 'Choose a booking length within the current limits.' } });
+    }
+  }, [step.id, step.asksTrip, driver?.pending, Boolean(quote)]);
+
   const areaName = areas.find((area) => String(area.id) === String(areaId))?.name;
   const choosing = step.id === 'service';
+  const showUnavailable = unavailable && !choosing;
 
   return (
     <>
@@ -281,6 +432,7 @@ function BookingFlow({ services, areas }) {
         current={current}
         reached={reached}
         onSelect={(index) => {
+          if (inFlight.current) return;
           setProblem(null);
           if (index !== current) go(index);
         }}
@@ -296,75 +448,156 @@ function BookingFlow({ services, areas }) {
             {step.heading}
           </h2>
 
-          {choosing && (
-            <ServicePicker services={services} selected={service.slug} onChoose={chooseService} />
+          {showUnavailable && (
+            <p className="alert" role="alert">Driver Assist booking is temporarily unavailable</p>
           )}
-
-          {step.asksArea && (
-            <div className="field" data-invalid={errors.areaId ? 'true' : 'false'}>
-              <label htmlFor="answer-area">Your area</label>
-              <select
-                id="answer-area"
-                required
-                aria-invalid={errors.areaId ? 'true' : 'false'}
-                aria-describedby={errors.areaId ? 'answer-area-error' : undefined}
-                value={areaId}
-                onChange={(event) => {
-                  setAreaId(event.target.value);
-                  clearError('areaId');
-                }}
-              >
-                <option value="">Choose your area…</option>
-                {areas.map((area) => (
-                  <option key={area.id} value={area.id}>
-                    {area.name}
-                  </option>
-                ))}
-              </select>
-              {errors.areaId && (
-                <p className="field__error" id="answer-area-error">
-                  {errors.areaId}
-                </p>
+          {!showUnavailable && (
+            <fieldset className="book__controls" disabled={sending}>
+              {choosing && (
+                <ServicePicker services={services} selected={service.slug} onChoose={chooseService} />
               )}
-            </div>
-          )}
 
-          {step.fields.length > 0 && (
-            <ServiceFields
-              key={`${service.slug}-${step.id}`}
-              fields={step.fields}
-              answers={answers}
-              errors={errors}
-              onChange={(key, value) => {
-                setAnswers((entered) => ({ ...entered, [key]: value }));
-                clearError(key);
-              }}
-            />
-          )}
+              {step.asksArea && (
+                <div className="field" data-invalid={errors.areaId ? 'true' : 'false'}>
+                  <label htmlFor="answer-area">{driver ? 'Pickup area' : 'Your area'}</label>
+                  <select
+                    id="answer-area"
+                    required
+                    aria-invalid={errors.areaId ? 'true' : 'false'}
+                    aria-describedby={errors.areaId ? 'answer-area-error' : undefined}
+                    value={areaId}
+                    onChange={(event) => {
+                      setAreaId(event.target.value);
+                      clearError('areaId');
+                    }}
+                  >
+                    <option value="">Choose your area…</option>
+                    {areas.map((area) => (
+                      <option key={area.id} value={area.id}>
+                        {area.name}
+                      </option>
+                    ))}
+                  </select>
+                  {errors.areaId && (
+                    <p className="field__error" id="answer-area-error">
+                      {errors.areaId}
+                    </p>
+                  )}
+                </div>
+              )}
 
-          {step.id === 'review' && (
-            <Review
-              service={service}
-              steps={steps}
-              areaName={areaName}
-              answers={answers}
-              onEdit={(index) => go(index)}
-            />
+              {step.asksTrip && driver && (
+                <DriverTripFields
+                  driver={driver}
+                  serviceId={service.id}
+                  areaId={areaId ? Number(areaId) : undefined}
+                  errors={errors}
+                  onChoice={(group, value) => {
+                    changeDriver((data) => ({
+                      ...data, choices: { ...data.choices, [group]: value },
+                      ...(group === 'tripArea' && { reviewed: undefined, previousReview }),
+                      pending: data.pending.filter((key) => key !== group)
+                    }));
+                    clearError(`driverBooking.${group}`);
+                  }}
+                  onTrip={(key, value, path) => {
+                    changeDriver((data) => ({
+                      ...data, trip: { ...data.trip, [key]: value },
+                      ...(key === 'pickupAddress' && { pin: undefined })
+                    }));
+                    clearError(`driverBooking.trip.${path}`);
+                  }}
+                  onPickup={(pickupAddress, pin) => {
+                    changeDriver((data) => ({
+                      ...data, pin, trip: { ...data.trip, pickupAddress },
+                      pending: pin ? data.pending.filter((key) => key !== 'pickupPin') : data.pending
+                    }));
+                    if (pin) clearError('driverBooking.trip.pickupAddress');
+                    clearError('driverBooking.pickupPin');
+                  }}
+                  onConfirm={(key) => {
+                    changeDriver((data) => ({ ...data, pending: data.pending.filter((item) => item !== key) }));
+                    clearError(`driverBooking.${key}`);
+                  }}
+                />
+              )}
+
+              {step.fields.length > 0 && (
+                <ServiceFields
+                  key={`${service.slug}-${step.id}`}
+                  fields={step.fields}
+                  answers={answers}
+                  errors={errors}
+                  onChange={(key, value) => {
+                    setAnswer(key, value);
+                    clearError(key);
+                  }}
+                />
+              )}
+
+              {step.asksQuantity && (
+                <div className="field" data-invalid={errors.bookingQuantity ? 'true' : 'false'}>
+                  <label htmlFor="booking-quantity">Number of {service.rateUnit}s</label>
+                  <input
+                    id="booking-quantity"
+                    type="number"
+                    inputMode="numeric"
+                    min={service.bookingQuantity.min}
+                    max={service.bookingQuantity.max}
+                    step="1"
+                    required
+                    aria-invalid={Boolean(errors.bookingQuantity)}
+                    aria-describedby="booking-quantity-hint"
+                    value={quantity}
+                    onChange={(event) => {
+                      const quantity = event.target.value;
+                      updateEntry((entry) => ({
+                        ...entry, quantity,
+                        ...(driver && { driver: { ...driver, reviewed: undefined, previousReview } })
+                      }));
+                      clearError('bookingQuantity');
+                    }}
+                  />
+                  <p id="booking-quantity-hint" className={errors.bookingQuantity ? 'field__error' : 'hint'}>
+                    {errors.bookingQuantity || `Minimum ${formatQuantity(service.bookingQuantity.min, service.rateUnit)}.`}
+                  </p>
+                </div>
+              )}
+
+              {step.id === 'review' && (
+                <Review
+                  service={service}
+                  steps={steps}
+                  areaName={areaName}
+                  answers={answers}
+                  quote={quote}
+                  driver={driver}
+                  distanceRate={terms?.ratePerKmPaise}
+                  previousReview={previousReview}
+                  bookerName={user?.role === 'customer' ? user.displayName : undefined}
+                  onEdit={(index) => go(index)}
+                />
+              )}
+
+            </fieldset>
           )}
 
           {problem?.step === step.id && (
             <p className="alert" role="alert">
               {problem.message}
+              {problem.code === 'booking_client_outdated' && (
+                <> <button type="button" className="text-link" onClick={() => window.location.reload()}>Reload booking</button></>
+              )}
             </p>
           )}
 
           <div className="book__nav">
             {current > 0 && (
-              <button type="button" className="btn btn--ghost btn--large" onClick={goBack}>
+              <button type="button" className="btn btn--ghost btn--large" disabled={sending} onClick={goBack}>
                 Back
               </button>
             )}
-            <button type="submit" className="btn btn--large book__next" disabled={sending}>
+            <button type="submit" className="btn btn--large book__next" disabled={sending || showUnavailable}>
               {step.id === 'review'
                 ? sending
                   ? 'Sending…'
@@ -375,16 +608,22 @@ function BookingFlow({ services, areas }) {
               <ArrowRight />
             </button>
           </div>
-          {step.id === 'review' && user?.role !== 'customer' && (
+          {!choosing && !showUnavailable && (
+            <button type="button" className="text-link book__note" disabled={sending} onClick={() => {
+              clearDraft();
+              navigate('/services');
+            }}>Discard draft</button>
+          )}
+          {step.id === 'review' && !showUnavailable && user?.role !== 'customer' && (
             <p className="book__note">You will be asked to sign in before it is sent.</p>
           )}
         </form>
 
-        {!choosing && <ServiceSummary service={service} />}
+        {!choosing && !showUnavailable && <ServiceSummary service={service} quote={quote} distanceRate={terms?.ratePerKmPaise} />}
       </div>
 
       {askLogin && (
-        <LoginDialog serviceName={service.name} onSignedIn={send} onClose={() => setAskLogin(false)} />
+        <LoginDialog serviceName={service.name} onSignedIn={runBooking} onClose={() => setAskLogin(false)} />
       )}
     </>
   );

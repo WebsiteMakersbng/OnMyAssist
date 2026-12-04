@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { query } from '../db.js';
 import { requireRole } from '../middleware.js';
-import { checkBooking, loadRequest, loadRequests } from '../requests.js';
+import { checkBooking, inTransaction, loadRequest, loadRequests } from '../requests.js';
 import { serviceFromRow } from '../services.js';
 
 // Customers see the employee's name and phone only once the job is accepted.
@@ -20,7 +20,7 @@ customerRouter.get('/services', async (req, res, next) => {
     const rows = await query(
       'SELECT * FROM services WHERE is_active = 1 ORDER BY sort_order ASC, id ASC'
     );
-    res.json({ services: rows.map(serviceFromRow) });
+    res.set('Cache-Control', 'no-store').json({ services: rows.map((row) => serviceFromRow(row)) });
   } catch (error) {
     next(error);
   }
@@ -46,24 +46,31 @@ customerRouter.get('/requests', async (req, res, next) => {
 
 customerRouter.post('/requests', async (req, res, next) => {
   try {
-    const { failure, service, values, areaId } = await checkBooking(req.body);
-    if (failure) return res.status(failure.status).json(failure.body);
-
-    const result = await query(
-      `INSERT INTO service_requests
-        (service_id, customer_id, service_name, price_amount, duration_minutes, answers, area_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [
-        service.id,
-        req.user.id,
-        service.name,
-        service.rateAmount,
-        service.durationMinutes,
-        JSON.stringify(values),
-        areaId
-      ]
-    );
-    return res.status(201).json({ request: forCustomer(await loadRequest(result.insertId)) });
+    const outcome = await inTransaction(async (db) => {
+      const { failure, service, values, quote, areaId, driverBookingSnapshot } = await checkBooking(req.body, {
+        db, booker: req.user
+      });
+      if (failure) return { failure };
+      const [result] = await db.execute(
+        `INSERT INTO service_requests
+          (service_id, customer_id, service_name, price_amount, duration_minutes, quote, answers, area_id, driver_booking_snapshot)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          service.id,
+          req.user.id,
+          service.name,
+          quote.priceAmount,
+          quote.durationMinutes,
+          JSON.stringify(quote),
+          JSON.stringify(values),
+          areaId,
+          driverBookingSnapshot && JSON.stringify(driverBookingSnapshot)
+        ]
+      );
+      return { requestId: result.insertId };
+    });
+    if (outcome.failure) return res.status(outcome.failure.status).json(outcome.failure.body);
+    return res.status(201).json({ request: forCustomer(await loadRequest(outcome.requestId)) });
   } catch (error) {
     return next(error);
   }

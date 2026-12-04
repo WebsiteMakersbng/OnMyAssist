@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pin } from './Icons.jsx';
 
 const INPUT_TYPES = { text: 'text', number: 'number', phone: 'tel', email: 'email', date: 'date', time: 'time' };
@@ -12,9 +12,14 @@ export function today() {
   return local.toISOString().slice(0, 10);
 }
 
-function LocationField({ id, value, onChange }) {
+export function LocationField({ id, value, onChange, describedBy }) {
   const [state, setState] = useState('idle');
   const [message, setMessage] = useState('');
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const current = value || { lat: '', lng: '' };
 
   function locate() {
@@ -34,6 +39,7 @@ function LocationField({ id, value, onChange }) {
     setMessage('');
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        if (!active.current) return;
         onChange({
           lat: Number(position.coords.latitude.toFixed(6)),
           lng: Number(position.coords.longitude.toFixed(6)),
@@ -42,6 +48,7 @@ function LocationField({ id, value, onChange }) {
         setState('done');
       },
       (geoError) => {
+        if (!active.current) return;
         setState('error');
         setMessage(
           geoError.code === geoError.PERMISSION_DENIED
@@ -65,11 +72,11 @@ function LocationField({ id, value, onChange }) {
       <div className="geo__coords">
         <label>
           <span className="visually-hidden">Latitude</span>
-          <input id={id} inputMode="decimal" placeholder="Latitude" value={current.lat} onChange={setCoord('lat')} />
+          <input id={id} aria-invalid={describedBy ? true : undefined} aria-describedby={describedBy} inputMode="decimal" placeholder="Latitude" value={current.lat} onChange={setCoord('lat')} />
         </label>
         <label>
           <span className="visually-hidden">Longitude</span>
-          <input inputMode="decimal" placeholder="Longitude" value={current.lng} onChange={setCoord('lng')} />
+          <input aria-invalid={describedBy ? true : undefined} aria-describedby={describedBy} inputMode="decimal" placeholder="Longitude" value={current.lng} onChange={setCoord('lng')} />
         </label>
       </div>
       {hasFix && (

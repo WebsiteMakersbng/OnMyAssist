@@ -11,7 +11,7 @@ publicRouter.get('/services', async (req, res, next) => {
       'SELECT * FROM services WHERE is_active = 1 ORDER BY sort_order ASC, id ASC'
     );
 
-    res.json({
+    res.set('Cache-Control', 'no-store').json({
       services: rows.map((row) => {
         const { sortOrder, isActive, ...service } = serviceFromRow(row);
         return service;
@@ -35,9 +35,9 @@ publicRouter.get('/areas', async (req, res, next) => {
 // Nothing is saved here; POST /api/customer/requests creates the request.
 publicRouter.post('/booking/check', async (req, res, next) => {
   try {
-    const { failure } = await checkBooking(req.body);
+    const { failure, quote, ratePerKmPaise } = await checkBooking(req.body);
     if (failure) return res.status(failure.status).json(failure.body);
-    return res.json({ ok: true });
+    return res.json({ ok: true, quote, ratePerKmPaise });
   } catch (error) {
     return next(error);
   }

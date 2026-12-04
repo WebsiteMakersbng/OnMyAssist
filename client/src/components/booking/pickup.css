@@ -1,0 +1,96 @@
+.pickup-picker {
+  display: grid;
+  gap: var(--s-3);
+  min-width: 0;
+  margin-top: var(--s-3);
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-soft);
+}
+
+.pickup-picker h3 {
+  font-size: var(--step-1);
+}
+
+.pickup-picker .field {
+  margin-bottom: 0;
+}
+
+.pickup-picker .field textarea {
+  min-height: var(--s-24);
+}
+
+.pickup-map {
+  height: clamp(15rem, 46vw, 23rem);
+  isolation: isolate;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-sunk);
+}
+
+.pickup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+
+.pickup-actions .btn {
+  min-height: 44px;
+  padding-inline: var(--s-3);
+}
+
+.pickup-credit {
+  display: inline-block;
+  margin-top: var(--s-1);
+}
+
+.pickup-results {
+  overflow: hidden;
+  margin-top: var(--s-1);
+  border: 1px solid var(--text-muted);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  list-style: none;
+}
+
+.pickup-results li {
+  display: grid;
+  padding: var(--s-2) var(--s-3);
+  min-height: 44px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.pickup-results li + li {
+  border-top: 1px solid var(--line);
+}
+
+.pickup-results li:hover,
+.pickup-results li[aria-selected='true'] {
+  background: var(--accent-wash);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.pickup-results li span {
+  color: var(--text-muted);
+  font-size: var(--step--1);
+}
+
+.pickup-status {
+  overflow-wrap: anywhere;
+}
+
+.pickup-status:empty {
+  position: absolute;
+  margin: 0;
+}
+
+.pickup-picker :focus-visible,
+.pickup-actions :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  scroll-margin-block: var(--header-h) var(--s-24);
+}

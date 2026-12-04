@@ -1,21 +1,16 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowRight, Briefcase, IdCard, Shield } from '../components/Icons.jsx';
+import './login.css';
 import { api } from '../api.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { DEMO_ACCOUNTS } from '../auth/demoAccounts.js';
 
 const ROLES = [
-  { id: 'customer', label: 'Customer' },
-  { id: 'employee', label: 'Employee' },
-  { id: 'admin', label: 'Admin' }
+  { id: 'customer', label: 'Customer', icon: Briefcase },
+  { id: 'employee', label: 'Employee', icon: IdCard },
+  { id: 'admin', label: 'Admin', icon: Shield }
 ];
-
-const ROLE_COPY = {
-  customer:
-    'Book vetted professionals and home help for the days you need an extra pair of hands.',
-  employee: 'See the jobs the office assigns to you, accept them, and mark them done.',
-  admin: 'Review enquiries, keep the service ledger current, and watch the roster from one desk.'
-};
 
 export default function LoginPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -23,11 +18,31 @@ export default function LoginPage() {
   const { token, user, signIn } = useAuth();
   const requestedRole = searchParams.get('role');
   const role = ROLES.some((entry) => entry.id === requestedRole) ? requestedRole : 'customer';
-  const roleLabel = ROLES.find((entry) => entry.id === role).label;
+  const { label: roleLabel } = ROLES.find((entry) => entry.id === role);
   const [form, setForm] = useState(() => ({ ...DEMO_ACCOUNTS[role] }));
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [motionPaused, setMotionPaused] = useState(true);
+  const videoRef = useRef(null);
   const tabRefs = useRef({});
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (!preference.matches) video.play().catch(() => {});
+    const pauseIfReduced = (event) => {
+      if (event.matches) video.pause();
+    };
+    preference.addEventListener('change', pauseIfReduced);
+    return () => preference.removeEventListener('change', pauseIfReduced);
+  }, []);
+
+  function toggleMotion() {
+    const video = videoRef.current;
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  }
 
   if (token && user) {
     return <Navigate to={`/dashboard/${user.role}`} replace />;
@@ -75,19 +90,12 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="page">
+    <div className="login-page">
       <div className="shell">
-        <header className="page-head">
-          <h1>Sign in to OnMyAssist.</h1>
-          <p>
-            One door, three roles. Pick the tab that matches your account — customers book help,
-            employees take on jobs, admins keep the desk.
-          </p>
-        </header>
-
-        <div className="auth">
-          <div className="auth__form">
-            <div className="tabs" role="tablist" aria-label="Sign in as" onKeyDown={handleTabKeys}>
+        <div className="login-card">
+          <div className="login-card__form">
+            <h1 className="visually-hidden">Login</h1>
+            <div className="login-tabs" role="tablist" aria-label="Sign in as" onKeyDown={handleTabKeys}>
               {ROLES.map((entry) => (
                 <button
                   key={entry.id}
@@ -100,9 +108,10 @@ export default function LoginPage() {
                   aria-selected={entry.id === role}
                   aria-controls="login-panel"
                   tabIndex={entry.id === role ? 0 : -1}
-                  className="tab"
+                  className="login-tab"
                   onClick={() => selectRole(entry.id)}
                 >
+                  <entry.icon size={18} />
                   {entry.label}
                 </button>
               ))}
@@ -142,18 +151,34 @@ export default function LoginPage() {
                   />
                 </div>
 
-                <div className="form__submit">
+                <div className="login-card__submit">
                   <button type="submit" className="btn" disabled={pending}>
                     {pending ? 'Signing in…' : `Sign in as ${roleLabel}`}
+                    <ArrowRight size={18} />
                   </button>
                 </div>
               </form>
             </div>
           </div>
 
-          <aside className="auth__aside">
-            <h2>{roleLabel} sign-in.</h2>
-            <p>{ROLE_COPY[role]}</p>
+          <aside className="login-card__aside" aria-label={`${roleLabel} dashboard`}>
+            <div className="login-card__motion">
+              <video
+                ref={videoRef}
+                src="/images/login-drive.mp4"
+                width="450"
+                height="290"
+                muted
+                loop
+                playsInline
+                aria-hidden="true"
+                onPlay={() => setMotionPaused(false)}
+                onPause={() => setMotionPaused(true)}
+              />
+              <button type="button" className="login-card__motion-toggle" onClick={toggleMotion}>
+                {motionPaused ? 'Play animation' : 'Pause animation'}
+              </button>
+            </div>
           </aside>
         </div>
       </div>

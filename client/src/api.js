@@ -22,8 +22,12 @@ export async function api(path, options = {}) {
 
   if (!response.ok) {
     const error = new Error(data?.error || 'Something went wrong.');
+    error.code = data?.code;
     error.details = data?.details || null;
     error.status = response.status;
+    error.driverBookingSettings = data?.driverBookingSettings;
+    error.quote = data?.quote;
+    error.ratePerKmPaise = data?.ratePerKmPaise;
     throw error;
   }
 
@@ -37,12 +41,32 @@ export function formatRate(amount) {
 // 90 -> "1 hr 30 min", 60 -> "1 hr", 45 -> "45 min"
 export function formatDuration(minutes) {
   const total = Number(minutes) || 0;
-  const hours = Math.floor(total / 60);
+  const days = Math.floor(total / 1440);
+  const hours = Math.floor((total % 1440) / 60);
   const rest = total % 60;
   const parts = [];
+  if (days) parts.push(`${days} day${days === 1 ? '' : 's'}`);
   if (hours) parts.push(`${hours} hr`);
-  if (rest || !hours) parts.push(`${rest} min`);
+  if (rest || !parts.length) parts.push(`${rest} min`);
   return parts.join(' ');
+}
+
+export function formatQuantity(quantity, unit) {
+  return `${quantity} ${unit}${quantity === 1 ? '' : 's'}`;
+}
+
+export function bookingQuote({ bookingQuantity, rateUnit, rateAmount, durationMinutes }, rawQuantity) {
+  const quantity = bookingQuantity ? Number(rawQuantity) : 1;
+  if (bookingQuantity && (
+    !Number.isInteger(quantity) || quantity < bookingQuantity.min || quantity > bookingQuantity.max
+  )) return null;
+  return {
+    rateUnit,
+    rateAmount,
+    quantity,
+    priceAmount: rateAmount * quantity,
+    durationMinutes: bookingQuantity ? bookingQuantity.minutesPerUnit * quantity : durationMinutes
+  };
 }
 
 export const FIELD_TYPES = [

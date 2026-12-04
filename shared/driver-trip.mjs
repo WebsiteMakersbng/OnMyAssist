@@ -1,0 +1,26 @@
+const hyderabad = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+});
+
+export function isTripDate(value) {
+  if (typeof value !== 'string' || value.length !== 10 || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
+}
+
+export function isTripTime(value) {
+  return typeof value === 'string' && value.length === 5 && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+export function tripPickupWindow(now = new Date()) {
+  const [date, time] = hyderabad.format(now).split(' ');
+  const next = new Date(`${date.slice(0, 7)}-01T00:00:00Z`);
+  next.setUTCMonth(next.getUTCMonth() + 2, 0);
+  const lastDate = `${next.toISOString().slice(0, 7)}-${String(Math.min(Number(date.slice(8)), next.getUTCDate())).padStart(2, '0')}`;
+  return { date, lastDate, after: `${date}T${time}`, through: `${lastDate}T${time}` };
+}
+
+export const structuredTripFields = new Set([
+  'pickup_location', 'pickup_address', 'destination', 'service_date', 'start_time'
+]);

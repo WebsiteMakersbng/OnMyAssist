@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS services (
   image_url VARCHAR(255) NOT NULL,
   includes JSON NOT NULL,
   form_fields JSON NULL,
+  driver_booking_settings JSON NULL,
+  driver_service_revision INT UNSIGNED NOT NULL DEFAULT 1,
+  driver_booking_revision INT UNSIGNED NOT NULL DEFAULT 1,
   sort_order TINYINT UNSIGNED NOT NULL DEFAULT 0,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -61,7 +64,9 @@ CREATE TABLE IF NOT EXISTS service_requests (
   service_name VARCHAR(120) NOT NULL,
   price_amount INT UNSIGNED NOT NULL,
   duration_minutes SMALLINT UNSIGNED NOT NULL,
+  quote JSON NULL,
   answers JSON NOT NULL,
+  driver_booking_snapshot JSON NULL,
   area_id INT UNSIGNED NULL,
   assigned_employee_id INT UNSIGNED NULL,
   status ENUM('new', 'assigned', 'accepted', 'in_progress', 'completed', 'cancelled') NOT NULL DEFAULT 'new',
@@ -89,3 +94,24 @@ CREATE TABLE IF NOT EXISTS request_assignments (
   CONSTRAINT fk_assignments_request FOREIGN KEY (request_id) REFERENCES service_requests (id) ON DELETE CASCADE,
   CONSTRAINT fk_assignments_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS employee_services (
+  employee_id INT UNSIGNED NOT NULL,
+  service_id INT UNSIGNED NOT NULL,
+  is_online TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (employee_id, service_id),
+  KEY idx_employee_services_available (service_id, is_online),
+  CONSTRAINT fk_employee_services_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE CASCADE,
+  CONSTRAINT fk_employee_services_service FOREIGN KEY (service_id) REFERENCES services (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS employee_payouts (
+  request_id INT UNSIGNED PRIMARY KEY,
+  employee_id INT UNSIGNED NOT NULL,
+  recorded_by INT UNSIGNED NOT NULL,
+  amount DECIMAL(12,2) NOT NULL,
+  paid_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (request_id) REFERENCES service_requests(id),
+  FOREIGN KEY (employee_id) REFERENCES users(id),
+  FOREIGN KEY (recorded_by) REFERENCES users(id)
+) ENGINE=InnoDB;

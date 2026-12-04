@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatRate } from '../api.js';
 import { useServices } from '../useServices.js';
@@ -10,7 +11,6 @@ import {
   Clock,
   IdCard,
   Phone,
-  Pin,
   Refresh,
   Search,
   Shield,
@@ -44,21 +44,6 @@ const checks = [
   }
 ];
 
-const steps = [
-  {
-    title: 'Send the job details',
-    body: 'Pick a service, fill in the area and details, then sign in to send it.'
-  },
-  {
-    title: 'Get a name and a rate',
-    body: 'A coordinator confirms the professional, the rate and the arrival time before anyone leaves.'
-  },
-  {
-    title: 'Pay at booking or after',
-    body: 'Each service shows when payment is due, so nothing comes as a surprise.'
-  }
-];
-
 const faqs = [
   {
     q: 'How does booking work?',
@@ -86,115 +71,82 @@ const faqs = [
   }
 ];
 
-// The three large tiles beside the booking card.
-function Mosaic({ services }) {
+function VisitChecklist({ className = '', decorative = false }) {
   return (
-    <div className="mosaic">
-      {services.slice(0, 3).map((service, index) => (
-        <Link
-          key={service.slug}
-          to={`/services#${service.slug}`}
-          className={`tile tile--${index + 1}`}
-        >
-          <img
-            src={service.slug === 'driver-assist' ? '/images/hero-driver.jpg' : service.imageUrl}
-            alt=""
-            fetchPriority={index === 0 ? 'high' : 'auto'}
-          />
-          <span className="tile__body">
-            <span className="tile__tag">{service.category}</span>
-            <strong className="tile__name">{service.name}</strong>
-            <span className="tile__rate">
-              {formatRate(service.rateAmount)} / {service.rateUnit}
-              <ArrowRight size={14} />
-            </span>
-          </span>
-        </Link>
-      ))}
+    <div className={`mock ${className}`} aria-hidden={decorative || undefined}>
+      <p className="mock__title">Before your visit</p>
+      <ul>
+        <li className="mock__row"><Check /> Professional named</li>
+        <li className="mock__row"><Check /> Rate confirmed</li>
+        <li className="mock__row"><Check /> Arrival time agreed</li>
+      </ul>
     </div>
   );
 }
 
 export default function HomePage() {
   const { services, state } = useServices();
+  const heroVideo = useRef(null);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [autoPlayVideo] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const hourly = services.filter((service) => service.rateUnit === 'hour');
   const lowest = hourly.length ? Math.min(...hourly.map((service) => service.rateAmount)) : null;
 
   return (
     <>
       <section className="hero">
-        <div className="shell hero__grid">
-          <div className="hero__copy">
-            <p className="eyebrow">Drivers · Protection · Home help · Rentals · Car wash</p>
-            <h1 className="hero__title">
-              Checked in person. <span>Ready for your car, family and home.</span>
-            </h1>
-            <p className="hero__body">
-              A coordinator meets every professional and checks their documents before you ever
-              see their name.
-            </p>
-            <BookingCard services={services} />
-            <ul className="hero__proof">
-              <li><Shield /> Verified in person</li>
-              <li><Clock /> Same-day booking</li>
-              <li><Pin /> Hyderabad and suburbs</li>
-            </ul>
-          </div>
-
-          {state === 'ready' && services.length > 0 ? (
-            <Mosaic services={services} />
-          ) : (
-            <div className="mosaic">
-              <div className="tile tile--solo">
-                <img
-                  src="/images/hero-driver.jpg"
-                  alt="A driver at the wheel of a car at dusk"
-                />
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      <section className="facts" aria-label="At a glance">
+        <video
+          ref={heroVideo}
+          className="hero__video"
+          src="/images/hero-pexels-9519379.mp4"
+          poster="/images/hero-pexels-9519379.webp"
+          autoPlay={autoPlayVideo}
+          muted
+          loop
+          playsInline
+          preload="none"
+          aria-hidden="true"
+          onPlaying={() => setVideoPlaying(true)}
+          onPause={() => setVideoPlaying(false)}
+        />
         <div className="shell">
-          <ul className="facts__grid">
-            <li>
-              <span className="icon-tile icon-tile--indigo"><Shield size={20} /></span>
-              <strong>4 checks</strong>
-              <span>before and after the first booking</span>
-            </li>
-            <li>
-              <span className="icon-tile icon-tile--amber"><Clock size={20} /></span>
-              <strong>Same day</strong>
-              <span>bookings, when plans change late</span>
-            </li>
-            <li>
-              <span className="icon-tile icon-tile--teal"><Briefcase size={20} /></span>
-              <strong>{lowest === null ? 'Clear rates' : `From ${formatRate(lowest)}`}</strong>
-              <span>{lowest === null ? 'confirmed before you book' : 'per hour, confirmed before you book'}</span>
-            </li>
-            <li>
-              <span className="icon-tile icon-tile--rose"><Phone size={20} /></span>
-              <strong>7 days</strong>
-              <span>a coordinator you can call</span>
-            </li>
-          </ul>
+          <div className="hero__copy">
+            <h1 className="visually-hidden">OnMyAssist</h1>
+            <BookingCard services={services} />
+            <VisitChecklist className="hero__checklist" />
+          </div>
         </div>
+        <button
+          className="hero__playback"
+          type="button"
+          onClick={() => {
+            const video = heroVideo.current;
+            if (video.paused) video.play().catch(() => {});
+            else video.pause();
+          }}
+        >
+          {videoPlaying ? 'Pause video' : 'Play video'}
+        </button>
       </section>
 
       <section className="band" id="why">
         <div className="shell">
-          <header className="section-head">
-            <p className="eyebrow">Why OnMyAssist</p>
-            <h2>Someone accountable behind every booking.</h2>
+          <header className="section-head section-head--split">
+            <div>
+              <p className="eyebrow">Why OnMyAssist</p>
+              <h2>Someone accountable behind every booking.</h2>
+            </div>
+            <Link to="/book" className="btn why-book">
+              Book now
+              <span className="why-book__arrow" aria-hidden="true"><ArrowRight size={18} /></span>
+            </Link>
           </header>
 
           <div className="bento">
             <article className="feature feature--wide feature--indigo">
               <div>
                 <h3>You know who is coming</h3>
-                <p>
+                <p className="feature__visit-summary">
                   We share the professional's name before the visit, and one coordinator stays
                   with your booking from enquiry to close.
                 </p>
@@ -202,12 +154,7 @@ export default function HomePage() {
                   Talk to a coordinator <ArrowRight size={14} />
                 </Link>
               </div>
-              <div className="mock" aria-hidden="true">
-                <p className="mock__title">Before your visit</p>
-                <p className="mock__row"><Check /> Professional named</p>
-                <p className="mock__row"><Check /> Rate confirmed</p>
-                <p className="mock__row"><Check /> Arrival time agreed</p>
-              </div>
+              <VisitChecklist decorative />
             </article>
 
             <article className="feature feature--amber">
@@ -253,8 +200,9 @@ export default function HomePage() {
             <div>
               <p className="eyebrow">Services</p>
               <h2>Book what the day needs.</h2>
+              <p className="services-intro">Choose a service, see the rate up front, and book when you’re ready.</p>
             </div>
-            <Link to="/services" className="btn btn--ghost">
+            <Link to="/services" className="btn btn--ghost services-compare">
               Compare all services <ArrowRight />
             </Link>
           </header>
@@ -283,10 +231,10 @@ export default function HomePage() {
                       </span>
                       <Link
                         to={`/book?service=${service.slug}`}
-                        className="round-link"
+                        className="btn btn--light btn--small"
                         aria-label={`Book ${service.name}`}
                       >
-                        <ArrowRight />
+                        Book <ArrowRight size={15} />
                       </Link>
                     </div>
                   </div>
@@ -297,58 +245,51 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section className="band band--dark">
+      <section className="facts" id="highlights" aria-labelledby="highlights-heading">
         <div className="shell">
-          <header className="section-head">
-            <p className="eyebrow">How it works</p>
-            <h2>You send the details. We send a name.</h2>
+          <header className="section-head section-head--center">
+            <p className="eyebrow">At a glance</p>
+            <h2 id="highlights-heading">Book with confidence.</h2>
           </header>
-          <ol className="steps">
-            {steps.map((step, index) => (
-              <li className="step" key={step.title}>
-                <span className="step__num">{index + 1}</span>
-                <h3>{step.title}</h3>
-                <p>{step.body}</p>
-              </li>
-            ))}
-          </ol>
+          <ul className="facts__grid">
+            <li>
+              <span className="facts__art" aria-hidden="true"><Shield size={56} /></span>
+              <strong>4 checks</strong>
+              <span>before and after the first booking</span>
+            </li>
+            <li>
+              <span className="facts__art" aria-hidden="true"><Clock size={56} /></span>
+              <strong>Same day</strong>
+              <span>bookings, when plans change late</span>
+            </li>
+            <li>
+              <span className="facts__art" aria-hidden="true"><Briefcase size={56} /></span>
+              <strong>{lowest === null ? 'Clear rates' : `From ${formatRate(lowest)}`}</strong>
+              <span>{lowest === null ? 'confirmed before you book' : 'per hour, confirmed before you book'}</span>
+            </li>
+            <li>
+              <span className="facts__art" aria-hidden="true"><Phone size={56} /></span>
+              <strong>7 days</strong>
+              <span>a coordinator you can call</span>
+            </li>
+          </ul>
         </div>
       </section>
 
-      <section className="band" id="vetting">
-        <div className="shell">
-          <header className="section-head section-head--center">
-            <p className="eyebrow">Safety first</p>
-            <h2>We interview every person we place.</h2>
-            <p>Four checks stand between an applicant and your front door.</p>
-          </header>
+      <section className="band band--soft" id="vetting" aria-labelledby="vetting-heading">
+        <div className="shell home-vetting">
+          <h2 id="vetting-heading" className="visually-hidden">Safety checks</h2>
           <ul className="check-grid">
             {checks.map(({ icon: Icon, tone, term, detail }) => (
               <li className="check-card" key={term}>
-                <span className={`icon-tile icon-tile--${tone}`}><Icon size={22} /></span>
+                <span className={`icon-tile icon-tile--${tone}`} aria-hidden="true"><Icon size={22} /></span>
                 <h3>{term}</h3>
                 <p>{detail}</p>
               </li>
             ))}
           </ul>
-          <p className="band__more">
-            <Link to="/about#vetting" className="arrow-link">
-              Read how vetting works <ArrowRight size={14} />
-            </Link>
-          </p>
-        </div>
-      </section>
-
-      <section className="band band--soft" id="faq">
-        <div className="shell faq">
-          <header className="section-head">
-            <p className="eyebrow">FAQ</p>
-            <h2>Questions, answered.</h2>
-            <p>
-              Still unsure? Call <a href="tel:+914012345678" className="text-link">+91 40 1234 5678</a>.
-            </p>
-          </header>
-          <div className="faq__list">
+          <section className="faq__list" id="faq" aria-labelledby="faq-heading">
+            <h2 id="faq-heading" className="eyebrow faq__heading">Frequently asked questions</h2>
             {faqs.map((item) => (
               <details className="faq__item" key={item.q} name="home-faq">
                 <summary>
@@ -358,23 +299,27 @@ export default function HomePage() {
                 <p>{item.a}</p>
               </details>
             ))}
-          </div>
+          </section>
         </div>
       </section>
 
       <section className="band">
         <div className="shell promos">
-          <article className="promo promo--amber">
+          <article className="promo">
+            <img className="promo__image" src="/images/about-office.jpg" alt="" loading="lazy" />
+            <span className="promo__label">Group bookings</span>
             <h2>Planning an event or booking for your office?</h2>
             <p>Send the dates and headcount. A coordinator replies the same working day.</p>
-            <Link to="/contact" className="btn btn--dark">
+            <Link to="/contact" className="btn btn--light btn--small">
               Send an enquiry <ArrowRight />
             </Link>
           </article>
-          <article className="promo promo--indigo">
+          <article className="promo">
+            <img className="promo__image" src="/images/hero-driver.jpg" alt="" loading="lazy" />
+            <span className="promo__label">Employee portal</span>
             <h2>Already on our roster?</h2>
             <p>See the jobs the office assigns to you, accept them and mark them done.</p>
-            <Link to="/login?role=employee" className="btn btn--light">
+            <Link to="/login?role=employee" className="btn btn--light btn--small">
               Employee sign in <ArrowRight />
             </Link>
           </article>

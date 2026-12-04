@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "db:setup": "node scripts/setup.js"
+    "db:setup": "node scripts/setup.js",
+    "test": "node --test tests/"
   },
   "dependencies": {
     "cors": "^2.8.5",
