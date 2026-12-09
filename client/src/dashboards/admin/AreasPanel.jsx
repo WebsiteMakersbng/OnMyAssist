@@ -45,7 +45,7 @@ export default function AreasPanel({ token }) {
 
   return (
     <section className="dash-section">
-      <h2>Service areas</h2>
+      <h2>Coverage areas</h2>
 
       {error && (
         <p className="alert" role="alert">

@@ -53,7 +53,7 @@ export default function EmployeeAvailability({ token }) {
   }
 
   return (
-    <section className="admin-panel employee-panel" id="availability" aria-labelledby="availability-heading">
+    <section className="admin-panel employee-panel" id="availability" tabIndex={-1} aria-labelledby="availability-heading">
       <div className="admin-panel__head">
         <div>
           <h2 id="availability-heading">Availability</h2>

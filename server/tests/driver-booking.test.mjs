@@ -8,12 +8,14 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { crc32 } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { once } from 'node:events';
 import { after, before, describe, it } from 'node:test';
 import mysql from 'mysql2/promise';
+import sharp from 'sharp';
 
 const TEST_DB = {
   host: process.env.OMA_TEST_DB_HOST || '127.0.0.1',
@@ -162,6 +164,12 @@ function bookingPayload(service, { pin, choices, revision } = {}) {
     areaId,
     quantity: 2,
     answers: { transmission: 'Manual', contact_phone: '9000012345' },
+    vehicle: {
+      revision: service.driverVehicleOptions.revision,
+      carTypeId: 'hatchback',
+      transmissionId: 'manual',
+      reviewedRateAmount: service.rateAmount
+    },
     driverBooking: {
       revision: revision ?? settings.revision,
       choices: choices ?? defaultChoices(settings),
@@ -221,6 +229,28 @@ describe('Driver Assist booking settings (spec 0001)', () => {
     }
   });
 
+  it('offers only Driver Assist in the admin catalog and for new bookings', async () => {
+    const { services: catalog } = await json('/admin/services', 200, { token: admin });
+    assert.deepEqual(catalog.map(({ slug }) => slug), ['driver-assist']);
+    const [otherService] = await query("SELECT id FROM services WHERE slug = 'bodyguard'");
+
+    for (const [url, token] of [['/services', undefined], ['/customer/services', customer]]) {
+      const { services } = await json(url, 200, { token });
+      assert.deepEqual(services.map(({ slug }) => slug), ['driver-assist']);
+    }
+
+    const body = { serviceId: otherService.id };
+    await json('/booking/check', 404, { method: 'POST', body });
+    await submitBooking(body, 404);
+    await json('/admin/services', 404, {
+      token: admin,
+      method: 'POST',
+      body: { ...catalog[0], name: 'New service' }
+    });
+    await json(`/admin/services/${catalog[0].id}`, 404, { token: admin, method: 'DELETE' });
+    assert.deepEqual(await loadDriver(), catalog[0]);
+  });
+
   it('AC-1: a fresh Driver Assist service exposes the full catalog, all visible, with map pickup optional', async () => {
     const service = await loadDriver();
     for (const [group, expected] of Object.entries(CATALOG)) {
@@ -240,6 +270,384 @@ describe('Driver Assist booking settings (spec 0001)', () => {
     assert.equal(published.driverBookingMode, 'legacy');
     assert.equal(published.driverBookingSettings, undefined);
     assert.equal(published.driverServiceRevision, undefined);
+  });
+
+  it('spec 0005: publishes default vehicle choices and atomically saves validated crops', async () => {
+    const initial = await loadDriver();
+    const { vehicleOptions } = initial.driverBookingSettings;
+    assert.deepEqual(vehicleOptions.carTypes.map(({ id }) => id), ['hatchback', 'sedan', 'suv']);
+    assert.deepEqual(vehicleOptions.transmissions.map(({ id }) => id), ['manual', 'automatic']);
+    assert.ok(!initial.formFields.some(({ key }) => key === 'transmission'));
+    assert.ok(!(await publicDriver()).formFields.some(({ key }) => key === 'transmission'));
+
+    const crop = (await sharp({
+      create: { width: 256, height: 256, channels: 3, background: '#37a' }
+    }).png().toBuffer()).toString('base64');
+    const update = clone(initial);
+    const [hatchback] = update.driverBookingSettings.vehicleOptions.carTypes;
+    hatchback.image = crop;
+    update.rateAmount += 1;
+    const failure = await putService(400, {
+      ...update,
+      driverBookingSettings: {
+        ...update.driverBookingSettings,
+        vehicleOptions: { ...vehicleOptions, carTypes: [{ ...hatchback, image: 'invalid!' }] }
+      }
+    });
+    assert.ok(failure.details['driverBookingSettings.vehicleOptions.carTypes.0.image']);
+
+    const oversized = { padding: 'x'.repeat(8 * 1024 * 1024) };
+    await putService(403, oversized, customer);
+    assert.match((await putService(413, oversized)).error, /smaller batches/);
+    assert.equal((await loadDriver()).rateAmount, initial.rateAmount);
+
+    const saved = (await putService(200, update)).service;
+    assert.equal(saved.driverBookingSettings.revision, initial.driverBookingSettings.revision);
+    assert.equal(saved.rateAmount, update.rateAmount);
+    assert.equal((await putService(409, update)).code, 'driver_service_conflict');
+    const adminImage = saved.driverBookingSettings.vehicleOptions.carTypes[0].imageUrl;
+    const publicImage = (await publicDriver()).driverVehicleOptions.carTypes[0].imageUrl;
+    const readImage = (url, token) => fetch(new URL(url, origin), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    });
+    assert.equal((await readImage(adminImage, customer)).status, 403);
+    const response = await readImage(publicImage);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(response.headers.get('content-type'), 'image/webp');
+    const metadata = await sharp(Buffer.from(await response.arrayBuffer())).metadata();
+    assert.deepEqual([metadata.format, metadata.width, metadata.height], ['webp', 256, 256]);
+
+    const reordered = clone(saved);
+    reordered.driverBookingSettings.vehicleOptions.carTypes.reverse();
+    const ordered = (await putService(200, reordered)).service;
+    assert.equal(ordered.driverBookingSettings.revision, saved.driverBookingSettings.revision);
+    const [stored] = await query('SELECT form_fields FROM services WHERE id = ?', [initial.id]);
+    assert.ok((typeof stored.form_fields === 'string' ? JSON.parse(stored.form_fields) : stored.form_fields)
+      .some(({ key }) => key === 'transmission'));
+
+    const hide = clone(ordered);
+    const hidden = hide.driverBookingSettings.vehicleOptions.carTypes.find(({ id }) => id === 'hatchback');
+    hidden.visible = false;
+    hidden.label = ' SEDAN ';
+    assert.ok((await putService(400, hide)).details['driverBookingSettings.vehicleOptions.carTypes.2.label']);
+    hidden.label = 'Hatchback';
+    const hiddenSaved = (await putService(200, hide)).service;
+    assert.equal(hiddenSaved.driverBookingSettings.revision, ordered.driverBookingSettings.revision + 1);
+    assert.equal((await readImage(publicImage)).status, 404);
+    assert.equal((await readImage(adminImage, admin)).status, 200);
+
+    const clear = clone(hiddenSaved);
+    const { carTypes } = clear.driverBookingSettings.vehicleOptions;
+    carTypes.reverse();
+    Object.assign(carTypes[0], { visible: true, image: crop });
+    clear.rateAmount = initial.rateAmount;
+    const replaced = (await putService(200, clear)).service;
+    const replacement = replaced.driverBookingSettings.vehicleOptions.carTypes[0];
+    assert.notEqual(replacement.imageUrl, adminImage);
+    assert.equal((await readImage(adminImage, admin)).status, 404);
+    assert.equal((await readImage(replacement.imageUrl, admin)).status, 200);
+    replacement.image = null;
+    const removed = (await putService(200, replaced)).service;
+    assert.equal(removed.driverBookingSettings.revision, replaced.driverBookingSettings.revision);
+    assert.equal((await query('SELECT COUNT(*) AS count FROM driver_vehicle_images'))[0].count, 0);
+  });
+
+  it('spec 0005: legacy booking rejects stale terms and keeps request labels after catalog edits', async () => {
+    const service = await publicDriver();
+    const vehicle = {
+      revision: service.driverVehicleOptions.revision, carTypeId: 'hatchback',
+      transmissionId: 'manual', reviewedRateAmount: service.rateAmount
+    };
+    const payload = {
+      serviceId: service.id, areaId, quantity: 2,
+      answers: {
+        contact_phone: '9000012345', service_date: '2030-06-10', start_time: '08:00',
+        pickup_location: { lat: 17, lng: 78 }, pickup_address: 'Fixture Pickup', transmission: 'ignored'
+      }
+    };
+    assert.equal((await preflight(payload, 409)).code, 'booking_client_outdated');
+    assert.ok((await preflight({ ...payload, vehicle: { ...vehicle, transmissionId: '' } }, 400)).details['vehicle.transmissionId']);
+    const booked = { ...payload, vehicle };
+    const reviewed = await preflight(booked);
+    assert.deepEqual((await preflight({
+      ...booked, vehicle: { ...vehicle, carTypeId: 'suv', transmissionId: 'automatic' }
+    })).quote, reviewed.quote);
+
+    const adminService = await loadDriver();
+    const increased = (await putService(200, { ...adminService, rateAmount: service.rateAmount + 10 })).service;
+    const conflict = await submitBooking({ ...booked, ...reviewed }, 409);
+    assert.equal(conflict.code, 'driver_vehicle_terms_changed');
+    assert.equal(conflict.quote.priceAmount, 2 * increased.rateAmount);
+    assert.equal(conflict.driverVehicleOptions.revision, vehicle.revision);
+    const refreshed = { ...booked, vehicle: { ...vehicle, reviewedRateAmount: increased.rateAmount } };
+    const request = (await submitBooking({ ...refreshed, ...(await preflight(refreshed)) }, 201)).request;
+    assert.deepEqual(request.driverBookingSnapshot, {
+      vehicle: { carType: { id: 'hatchback', label: 'Hatchback' }, transmission: { id: 'manual', label: 'Manual' } }
+    });
+    assert.ok(!request.answers.some(({ key }) => key === 'transmission'));
+
+    const removed = clone(increased);
+    removed.rateAmount = service.rateAmount;
+    removed.driverBookingSettings.vehicleOptions.carTypes.shift();
+    const updated = (await putService(200, removed)).service;
+    assert.ok((await preflight({
+      ...booked, vehicle: { ...vehicle, revision: updated.driverBookingSettings.revision }
+    }, 400)).details['vehicle.carTypeId']);
+    const history = (await json('/customer/requests', 200, { token: customer })).requests;
+    assert.deepEqual(history.find(({ id }) => id === request.id).driverBookingSnapshot, request.driverBookingSnapshot);
+
+    // Directly restore the fixture defaults for the structured booking tests below.
+    await query('UPDATE services SET driver_booking_settings = NULL, driver_service_revision = 1, driver_booking_revision = 1 WHERE id = ?', [service.id]);
+  });
+
+  it('spec 0005: vehicle edits validate ids, visibility, and the hourly rate, and mint fresh ids (AC-1, AC-2)', async () => {
+    const service = await loadDriver();
+    const { vehicleOptions } = service.driverBookingSettings;
+
+    // Unknown, repeated, and cross group ids all demand a reload.
+    const unknown = clone(service);
+    unknown.driverBookingSettings.vehicleOptions.carTypes[0].id = 'unknown';
+    assert.equal((await putService(400, unknown)).details['driverBookingSettings.vehicleOptions.carTypes.0.id'],
+      'Reload the saved choices and try again.');
+
+    const repeated = clone(service);
+    repeated.driverBookingSettings.vehicleOptions.transmissions.push({
+      ...clone(repeated.driverBookingSettings.vehicleOptions.transmissions[0]),
+      label: 'Manual again'
+    });
+    assert.equal((await putService(400, repeated)).details['driverBookingSettings.vehicleOptions.transmissions.2.id'],
+      'Reload the saved choices and try again.');
+
+    const moved = clone(service);
+    moved.driverBookingSettings.vehicleOptions.transmissions.unshift(
+      moved.driverBookingSettings.vehicleOptions.carTypes.pop());
+    assert.equal((await putService(400, moved)).details['driverBookingSettings.vehicleOptions.transmissions.0.id'],
+      'Reload the saved choices and try again.');
+
+    // An explicitly empty list and a list with nothing visible both fail.
+    const empty = clone(service);
+    empty.driverBookingSettings.vehicleOptions.transmissions = [];
+    assert.equal((await putService(400, empty)).details['driverBookingSettings.vehicleOptions.transmissions'],
+      'Keep at least one visible choice.');
+    const hidden = clone(service);
+    hidden.driverBookingSettings.vehicleOptions.carTypes = hidden.driverBookingSettings.vehicleOptions.carTypes
+      .map((choice) => ({ ...choice, visible: false }));
+    assert.equal((await putService(400, hidden)).details['driverBookingSettings.vehicleOptions.carTypes'],
+      'Keep at least one visible choice.');
+
+    // Driver Assist needs a positive whole rupee hourly rate.
+    const zeroRate = clone(service);
+    zeroRate.rateAmount = 0;
+    assert.match((await putService(400, zeroRate)).details.rateAmount, /positive hourly rate/);
+    const dailyRate = clone(service);
+    dailyRate.rateUnit = 'day';
+    assert.match((await putService(400, dailyRate)).details.rateAmount, /positive hourly rate/);
+
+    const live = await loadDriver();
+    assert.deepEqual(live.driverBookingSettings.vehicleOptions, vehicleOptions);
+    assert.equal(live.rateAmount, service.rateAmount);
+
+    // An omitted id creates a new choice with a server generated id.
+    const created = clone(service);
+    created.driverBookingSettings.vehicleOptions.transmissions.push({ label: 'CVT', visible: true });
+    const createdSaved = (await putService(200, created)).service;
+    const transmissions = createdSaved.driverBookingSettings.vehicleOptions.transmissions;
+    assert.match(transmissions[2].id, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    assert.equal(createdSaved.driverBookingSettings.revision, service.driverBookingSettings.revision + 1);
+    assert.deepEqual((await publicDriver()).driverVehicleOptions.transmissions[2],
+      { id: transmissions[2].id, label: 'CVT', imageUrl: null });
+
+    // Recreating a deleted choice mints a new id instead of reusing the old one.
+    const recreated = clone(createdSaved);
+    recreated.driverBookingSettings.vehicleOptions.carTypes.splice(1, 1, { label: 'Sedan', visible: true });
+    const recreatedSaved = (await putService(200, recreated)).service;
+    const sedan = recreatedSaved.driverBookingSettings.vehicleOptions.carTypes[1];
+    assert.notEqual(sedan.id, 'sedan');
+    assert.match(sedan.id, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+
+    // Remove the additions so the launch catalog backs the remaining tests.
+    // Sedan returns as a fresh choice: its old id was retired by the recreation.
+    const restored = clone(recreatedSaved);
+    restored.driverBookingSettings.vehicleOptions.carTypes.splice(1, 1, { label: 'Sedan', visible: true });
+    restored.driverBookingSettings.vehicleOptions.transmissions.pop();
+    await putService(200, restored);
+  });
+
+  it('spec 0005: a failed save keeps the previous crop bytes and live lists (AC-3)', async () => {
+    const service = await loadDriver();
+    const crop = (color) => sharp({ create: { width: 256, height: 256, channels: 3, background: color } })
+      .png().toBuffer();
+    const withImage = clone(service);
+    withImage.driverBookingSettings.vehicleOptions.carTypes[0].image =
+      (await crop('#a37')).toString('base64');
+    const published = (await putService(200, withImage)).service;
+    const liveUrl = published.driverBookingSettings.vehicleOptions.carTypes[0].imageUrl;
+    assert.match(liveUrl, /vehicle-images\/[0-9a-f-]{36}$/);
+    assert.equal((await query('SELECT COUNT(*) AS count FROM driver_vehicle_images'))[0].count, 1);
+
+    // One save carries a valid replacement crop and an invalid sibling label:
+    // neither may land while the save fails.
+    const mixed = clone(published);
+    mixed.driverBookingSettings.vehicleOptions.carTypes[0].image =
+      (await crop('#37a')).toString('base64');
+    mixed.driverBookingSettings.vehicleOptions.carTypes[1].label = '   ';
+    const failure = await putService(400, mixed);
+    assert.ok(failure.details['driverBookingSettings.vehicleOptions.carTypes.1.label']);
+    assert.equal((await query('SELECT COUNT(*) AS count FROM driver_vehicle_images'))[0].count, 1);
+    const live = await loadDriver();
+    assert.equal(live.driverBookingSettings.vehicleOptions.carTypes[0].imageUrl, liveUrl);
+    assert.equal(live.driverBookingSettings.vehicleOptions.carTypes[1].label, 'Sedan');
+    assert.equal(live.driverBookingSettings.revision, published.driverBookingSettings.revision);
+    const served = await fetch(new URL(liveUrl, origin), { headers: { Authorization: `Bearer ${admin}` } });
+    assert.equal(served.status, 200);
+  });
+
+  it('spec 0005: image refreshes keep bookings valid while hidden or renamed choices force re-review (AC-5, AC-6)', async () => {
+    const service = await loadDriver();
+    const initialRate = service.rateAmount;
+    const publicOptions = (await publicDriver()).driverVehicleOptions;
+    const vehicle = {
+      revision: publicOptions.revision, carTypeId: 'hatchback',
+      transmissionId: 'manual', reviewedRateAmount: initialRate
+    };
+    const payload = {
+      serviceId: service.id, areaId, quantity: 2,
+      answers: {
+        contact_phone: '9000012345', service_date: '2030-06-10', start_time: '08:00',
+        pickup_location: { lat: 17, lng: 78 }, pickup_address: 'Fixture Pickup'
+      },
+      vehicle
+    };
+    const reviewed = await preflight(payload);
+    const original = (await submitBooking({ ...payload, ...reviewed }, 201)).request;
+    assert.deepEqual(original.driverBookingSnapshot.vehicle, {
+      carType: { id: 'hatchback', label: 'Hatchback' },
+      transmission: { id: 'manual', label: 'Manual' }
+    });
+
+    // Replacing a thumbnail does not move the booking revision: the checked
+    // booking still sends without re-review, and readers see the new image.
+    const replaced = clone(await loadDriver());
+    replaced.driverBookingSettings.vehicleOptions.carTypes[0].image =
+      (await sharp({ create: { width: 256, height: 256, channels: 3, background: '#37a' } }).png().toBuffer())
+        .toString('base64');
+    const savedImage = (await putService(200, replaced)).service;
+    assert.equal(savedImage.driverBookingSettings.revision, service.driverBookingSettings.revision);
+    const refreshed = (await publicDriver()).driverVehicleOptions;
+    assert.notEqual(refreshed.carTypes[0].imageUrl, publicOptions.carTypes[0].imageUrl);
+    assert.equal(refreshed.revision, publicOptions.revision);
+    const second = (await submitBooking({ ...payload, ...reviewed }, 201)).request;
+    assert.deepEqual(second.driverBookingSnapshot.vehicle, original.driverBookingSnapshot.vehicle);
+
+    // Hiding the selected car type requires a replacement on both endpoints.
+    const hiding = clone(await loadDriver());
+    hiding.driverBookingSettings.vehicleOptions.carTypes[0].visible = false;
+    const hiddenSaved = (await putService(200, hiding)).service;
+    const staleCheck = await preflight(payload, 409);
+    assert.equal(staleCheck.code, 'driver_vehicle_terms_changed');
+    assert.ok(!staleCheck.driverVehicleOptions.carTypes.some(({ id }) => id === 'hatchback'));
+    assert.equal(staleCheck.driverVehicleOptions.revision, hiddenSaved.driverBookingSettings.revision);
+    assert.equal(staleCheck.rateAmount, hiddenSaved.rateAmount);
+    assert.equal((await submitBooking({ ...payload, ...reviewed }, 409)).code, 'driver_vehicle_terms_changed');
+
+    // A rename keeps the id: new bookings record the new label while earlier
+    // requests keep their saved one, for staff as well as the booker.
+    const renaming = clone(await loadDriver());
+    renaming.driverBookingSettings.vehicleOptions.carTypes[0].visible = true;
+    renaming.driverBookingSettings.vehicleOptions.carTypes[0].label = 'City car';
+    await putService(200, renaming);
+    const current = await publicDriver();
+    const currentVehicle = { ...vehicle, revision: current.driverVehicleOptions.revision };
+    const renamedPayload = { ...payload, vehicle: currentVehicle };
+    const renamed = (await submitBooking({ ...renamedPayload, ...(await preflight(renamedPayload)) }, 201)).request;
+    assert.deepEqual(renamed.driverBookingSnapshot.vehicle.carType, { id: 'hatchback', label: 'City car' });
+
+    const history = (await json('/customer/requests', 200, { token: customer })).requests;
+    assert.deepEqual(history.find(({ id }) => id === original.id).driverBookingSnapshot.vehicle,
+      original.driverBookingSnapshot.vehicle);
+    const dispatch = (await json('/admin/requests', 200, { token: admin })).requests;
+    assert.deepEqual(dispatch.find(({ id }) => id === original.id).driverBookingSnapshot.vehicle,
+      original.driverBookingSnapshot.vehicle);
+
+    // A stale hourly rate with an unbookable quantity offers no replacement quote.
+    const bumped = (await putService(200, { ...(await loadDriver()), rateAmount: current.rateAmount + 50 })).service;
+    const staleQuote = await submitBooking({
+      ...payload, quantity: 0,
+      vehicle: { ...currentVehicle, reviewedRateAmount: current.rateAmount }
+    }, 409);
+    assert.equal(staleQuote.code, 'driver_vehicle_terms_changed');
+    assert.equal(staleQuote.quote, null);
+    assert.equal(staleQuote.rateAmount, bumped.rateAmount);
+
+    // Restore the pristine defaults for the remaining spec 0001 tests.
+    await query('DELETE FROM driver_vehicle_images');
+    await query(`UPDATE services SET driver_booking_settings = NULL, driver_service_revision = 1,
+      driver_booking_revision = 1, rate_amount = ? WHERE id = ?`, [initialRate, state.driverId]);
+  });
+
+  it('spec 0005: crop validation rejects wrong dimensions, formats, and oversized inputs (AC-3)', async () => {
+    const service = await loadDriver();
+    const image = (width, height, format = 'png') =>
+      sharp({ create: { width, height, channels: 3, background: '#37a' } })[format]().toBuffer();
+    // Wraps a valid 256 by 256 PNG with one extra properly checksummed chunk,
+    // placed just before IEND: a huge text chunk or an animation control chunk.
+    const padPng = async (type, data) => {
+      const png = await image(256, 256);
+      const chunk = Buffer.alloc(12 + data.length);
+      chunk.writeUInt32BE(data.length, 0);
+      chunk.write(type, 4, 'ascii');
+      data.copy(chunk, 8);
+      chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), 8 + data.length);
+      return Buffer.concat([png.subarray(0, png.length - 12), chunk, png.subarray(png.length - 12)]);
+    };
+    const rejections = [
+      ['wrong dimensions', (await image(300, 300)).toString('base64')],
+      ['wrong format', (await image(256, 256, 'jpeg')).toString('base64')],
+      ['too many characters', 'A'.repeat(699_053)],
+      ['invalid characters', 'a-b=c='],
+      ['non canonical padding', 'AB=='],
+      ['over 512 KiB decoded', (await padPng('tEXt', Buffer.from(`comment\0${'x'.repeat(600 * 1024)}`))).toString('base64')],
+      ['animated png', (await padPng('acTL', Buffer.alloc(8))).toString('base64')]
+    ];
+    for (const [label, crop] of rejections) {
+      const attempt = clone(service);
+      attempt.driverBookingSettings.vehicleOptions.carTypes[0].image = crop;
+      const failure = await putService(400, attempt);
+      assert.equal(failure.details['driverBookingSettings.vehicleOptions.carTypes.0.image'],
+        'Upload a static 256 by 256 PNG crop up to 512 KiB.', label);
+    }
+    assert.equal((await query('SELECT COUNT(*) AS count FROM driver_vehicle_images'))[0].count, 0);
+  });
+
+  it('spec 0005: requests saved before vehicle choices stay readable with their legacy answers (AC-6)', async () => {
+    const [customerRow] = await query("SELECT id FROM users WHERE username = 'customer'");
+    const [driver] = await query("SELECT id, name FROM services WHERE slug = 'driver-assist'");
+    const legacy = (await query(
+      `INSERT INTO service_requests
+        (service_id, customer_id, service_name, price_amount, duration_minutes, answers, driver_booking_snapshot)
+       VALUES (?, ?, ?, 698, 120, ?, ?)`,
+      [
+        driver.id, customerRow.id, driver.name,
+        JSON.stringify([
+          { key: 'transmission', label: 'Your car', type: 'select', value: 'Manual' },
+          { key: 'contact_phone', label: 'Contact phone', type: 'phone', value: '9000012345' }
+        ]),
+        // A spec 0001 era snapshot: choice labels only, no vehicle section.
+        JSON.stringify({ revision: 1, choices: { tripType: { id: 'round_trip', label: 'Round trip' } } })
+      ]
+    )).insertId;
+
+    for (const token of [customer, admin]) {
+      const pathName = token === admin ? '/admin/requests' : '/customer/requests';
+      const stored = (await json(pathName, 200, { token })).requests.find(({ id }) => id === legacy);
+      assert.equal(stored.answers.find(({ key }) => key === 'transmission')?.value, 'Manual');
+      assert.deepEqual(stored.driverBookingSnapshot, {
+        revision: 1, choices: { tripType: { id: 'round_trip', label: 'Round trip' } }
+      });
+      assert.equal(stored.driverBookingSnapshot.vehicle, undefined);
+    }
   });
 
   it('AC-2: only admins can update service settings', async () => {
@@ -313,13 +721,16 @@ describe('Driver Assist booking settings (spec 0001)', () => {
     assert.equal((await publicDriver()).driverBookingMode, 'legacy');
   });
 
-  it('AC-2: a settings payload is rejected for every other service', async () => {
-    const [driver, bodyguard] = (await json('/admin/services', 200, { token: admin })).services;
-    const failure = await json(`/admin/services/${bodyguard.id}`, 400, {
-      token: admin, method: 'PUT',
-      body: { ...bodyguard, driverBookingSettings: driver.driverBookingSettings }
-    });
-    assert.equal(failure.details.driverBookingSettings, 'Booking settings can only be updated on the Driver Assist service.');
+  it('returns 404 for updates to services outside the admin catalog', async () => {
+    const driver = await loadDriver();
+    const [bodyguard] = await query("SELECT * FROM services WHERE slug = 'bodyguard'");
+    for (const id of [bodyguard.id, 'invalid']) {
+      await json(`/admin/services/${id}`, 404, {
+        token: admin, method: 'PUT', body: { ...driver, name: 'Updated service' }
+      });
+    }
+    const [unchanged] = await query('SELECT * FROM services WHERE id = ?', [bodyguard.id]);
+    assert.deepEqual(unchanged, bodyguard);
   });
 
   it('AC-6: two competing admin edits cannot silently overwrite each other', async () => {
@@ -549,6 +960,8 @@ describe('Driver Assist booking settings (spec 0001)', () => {
       assert.equal(conflict.code, 'driver_booking_review_required');
       assert.equal(conflict.driverBookingSettings.tripType.choices[0].label, 'Race save');
       assert.equal(conflict.driverBookingSettings.revision, previousRevision + 1);
+      assert.equal(conflict.driverVehicleOptions.revision, previousRevision + 1);
+      assert.equal(conflict.rateAmount, service.rateAmount);
       assert.equal(await countRequests(), requestsBefore, 'no request may be created from the stale selection');
     } finally {
       await external.end();
@@ -575,6 +988,7 @@ describe('Driver Assist booking settings (spec 0001)', () => {
       assert.equal(request.driverBookingSnapshot.choices.tripType.label, 'Race save',
         'the snapshot uses the settings live when the submission took its lock');
       assert.equal(request.driverBookingSnapshot.revision, settingsBefore.revision);
+      assert.deepEqual(request.driverBookingSnapshot.vehicle.carType, { id: 'hatchback', label: 'Hatchback' });
 
       const stored = await loadDriver();
       const slowSave = clone(stored.driverBookingSettings);

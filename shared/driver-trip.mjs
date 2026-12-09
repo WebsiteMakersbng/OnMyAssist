@@ -24,3 +24,38 @@ export function tripPickupWindow(now = new Date()) {
 export const structuredTripFields = new Set([
   'pickup_location', 'pickup_address', 'destination', 'service_date', 'start_time'
 ]);
+
+export const BOOKING_PHONE_RE = /^[0-9+\-\s()]{7,20}$/;
+export const BOOKING_PHONE_ERROR = 'Enter a valid phone number with at least seven digits.';
+
+export function isBookingPhone(value) {
+  return BOOKING_PHONE_RE.test(value) && value.replace(/\D/g, '').length >= 7;
+}
+
+export const RIDER_NAME_MAX_LENGTH = 120;
+export const RIDER_NAME_ERROR = 'Enter a rider name of 1 to 120 characters.';
+export const RIDER_CITY_MAX_LENGTH = 120;
+export const RIDER_CITY_ERROR = 'Enter a rider city of 1 to 120 characters without line breaks or control characters.';
+
+const UNPRINTABLE = /[\p{Cc}\u2028\u2029]/u;
+
+export function normalizeRiderName(value) {
+  if (typeof value !== 'string' || UNPRINTABLE.test(value)) return;
+  const name = value.trim();
+  if (name && name.length <= RIDER_NAME_MAX_LENGTH) return name;
+}
+
+export function normalizeRiderPhone(value) {
+  const phone = typeof value === 'string' ? value.trim() : '';
+  return isBookingPhone(phone) ? phone : undefined;
+}
+
+export function phoneDigits(value) {
+  return typeof value === 'string' ? value.replace(/\D/g, '') : '';
+}
+
+export function normalizeRiderCity(value) {
+  if (typeof value !== 'string' || UNPRINTABLE.test(value)) return;
+  const city = value.trim();
+  if (city && city.length <= RIDER_CITY_MAX_LENGTH) return city;
+}

@@ -63,7 +63,17 @@ npm run db:setup
 ```
 
 That command creates the database if needed, applies `server/sql/schema.sql`, and seeds the
-three services and the three demo users. Each seed is skipped when its table already has rows.
+Driver Assist and three demo users. It also adds two demo employees. Running setup again
+preserves the existing Driver Assist settings.
+
+### Review Driver Assist checkout locally
+
+Build the client, then start the demo with `npm run demo:checkout --workspace server`.
+Set `DB_NAME=onmyassist_checkout_demo` and provide your local MySQL connection settings.
+The command creates a separate database and serves the demo on `http://127.0.0.1:4498`.
+Sign in with `customer` / `customer123` for sample bookings, or `admin` / `admin123`
+for the dispatch queue. You can make a new offline booking. Sample online payments
+show pending, paid, and refunded states without contacting Razorpay.
 
 ## Booking
 
@@ -84,7 +94,7 @@ returns a 403. Sessions are in-memory tokens with a 24 hour TTL (no cookies, no 
 | Role | Username | Password |
 | --- | --- | --- |
 | Customer | customer | customer123 |
-| Driver | driver | driver123 |
+| Driver | employee | employee123 |
 | Admin | admin | admin123 |
 
 Dashboards live at `/dashboard/customer`, `/dashboard/driver`, and `/dashboard/admin`.
@@ -136,3 +146,8 @@ Photography lives in `client/public/images` and is served from `/images/...`. Th
 five photos are from Unsplash under the Unsplash licence. `service-rental.jpg` and
 `service-carwash.jpg` are public-domain (CC0) images from rawpixel. Both are credited in the
 site footer.
+
+`client/public/images/vehicle-icons/` holds the Hatchback, Sedan, SUV, Manual, and
+Automatic icons shown on the booking form when no crop is uploaded. The car bodies are
+from IconOven and the gear levers are from Tabler Icons, both MIT licensed with
+attribution kept in that folder's `LICENSE.txt`.

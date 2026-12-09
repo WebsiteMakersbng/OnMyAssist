@@ -4,6 +4,9 @@ export function bookingSettingsPayload(settings) {
   if (!settings) return undefined;
   return {
     ...settings,
+    vehicleOptions: settings.vehicleOptions && Object.fromEntries(Object.entries(settings.vehicleOptions).map(([group, choices]) => [
+      group, choices.map(({ id, label, visible, image }) => ({ id, label, visible, image }))
+    ])),
     tripArea: {
       ...settings.tripArea,
       choices: settings.tripArea.choices.map(({ rateInput, description, ...choice }) => {

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Briefcase, Calendar, Check, Clock, Inbox } from '../components/Icons.jsx';
-import DashboardLayout from './DashboardLayout.jsx';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { ArrowRight, Briefcase, Check, Clock, Inbox, Phone, Pin } from '../components/Icons.jsx';
+import DashboardLayout, { DashboardJump } from './DashboardLayout.jsx';
 import DashboardMetric from './DashboardMetric.jsx';
 import EmployeeAvailability from './EmployeeAvailability.jsx';
 import { api, formatDuration, formatRate } from '../api.js';
 import AnswerList from './AnswerList.jsx';
+import PaymentStatus from './PaymentStatus.jsx';
+import TripSummary from './TripSummary.jsx';
 import './employee.css';
 
 const ACTIVE_BADGES = {
@@ -104,6 +106,7 @@ function DeclineControl({ id, busy, onConfirm }) {
         </label>
         <textarea
           id={`decline-note-${id}`}
+          autoFocus
           value={note}
           onChange={(event) => setNote(event.target.value)}
           placeholder="Let the office know why, e.g. already booked that day."
@@ -130,34 +133,52 @@ function badgeClass(modifier) {
   return modifier ? `badge badge--${modifier}` : 'badge';
 }
 
-function ActiveJob({ item, onStart, onComplete, busy }) {
-  const badge = ACTIVE_BADGES[item.request.status] || { label: item.request.status, modifier: '' };
+function ActiveJob({ item, onStart, onComplete, busy, failure }) {
+  const [confirming, setConfirming] = useState(false);
+  const { request } = item;
+  const badge = ACTIVE_BADGES[request.status] || { label: request.status, modifier: '' };
+  const { pickupPin, trip } = request.driverBookingSnapshot ?? {};
+  const phone = trip?.riderContact?.phone?.replace(/[^\d+]/g, '');
+  const pickup = pickupPin ? `${pickupPin.lat},${pickupPin.lng}` : trip?.pickupAddress;
   return (
     <li className="request job">
       <div className="request__head">
         <div>
-          <strong>{item.request.serviceName}</strong>
-          <span className="muted"> · {item.request.reference}</span>
+          <strong>{request.serviceName}</strong>
+          <span className="muted"> · {request.reference}</span>
         </div>
         <span className={badgeClass(badge.modifier)}>{badge.label}</span>
       </div>
-      <JobFacts request={item.request} assignedAt={item.assignedAt} />
+      <TripSummary request={request} />
+      <JobFacts request={request} />
+      <PaymentStatus request={request} />
+      {(phone || pickup) && <div className="jobactions">
+        {phone && <a className="btn btn--ghost btn--small" href={`tel:${phone}`}><Phone /> Call rider</a>}
+        {pickup && <a className="btn btn--ghost btn--small" target="_blank" rel="noreferrer"
+          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pickup)}`}><Pin /> Open pickup in Maps</a>}
+      </div>}
       <details className="dashboard-details">
         <summary>Job details</summary>
-        <AnswerList request={item.request} />
+        <AnswerList request={request} />
       </details>
-      <div className="jobactions">
-        {item.request.status === 'accepted' && (
-          <button type="button" className="btn btn--small" onClick={() => onStart(item)} disabled={busy}>
-            Start job
-          </button>
-        )}
-        {['accepted', 'in_progress'].includes(item.request.status) && (
-          <button type="button" className="btn btn--ghost btn--small" onClick={() => onComplete(item)} disabled={busy}>
-            Mark completed
-          </button>
-        )}
-      </div>
+      {failure && <p className="alert" role="alert">{failure}</p>}
+      {confirming ? (
+        <div className="dashboard-confirm">
+          <p>Complete {request.reference}? The customer will see the job is finished.</p>
+          <div className="jobactions">
+            <button type="button" className="btn btn--small" disabled={busy} onClick={() => onComplete(item)}>Confirm completion</button>
+            <button type="button" className="btn btn--ghost btn--small" disabled={busy} onClick={() => setConfirming(false)}>Go back</button>
+          </div>
+        </div>
+      ) : (
+        <div className="jobactions">
+          {request.status === 'accepted' && (
+            <button type="button" className="btn btn--small" onClick={() => onStart(item)} disabled={busy}>Start job</button>
+          )}
+          <button type="button" className={`btn btn--small${request.status === 'accepted' ? ' btn--ghost' : ''}`}
+            onClick={() => setConfirming(true)} disabled={busy}>Mark completed</button>
+        </div>
+      )}
     </li>
   );
 }
@@ -190,33 +211,30 @@ export default function EmployeeDashboard({ token, user, onSignOut }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [lastChecked, setLastChecked] = useState(null);
-  const [dismissed, setDismissed] = useState(() => new Set());
-  const [modalDeclining, setModalDeclining] = useState(false);
-  const [modalNote, setModalNote] = useState('');
-  const [actionError, setActionError] = useState('');
+  const [actionError, setActionError] = useState(null);
+  const { hash } = useLocation();
   const [busyId, setBusyId] = useState(null);
   const knownPending = useRef(new Set());
   const hasLoaded = useRef(false);
-  const dialogRef = useRef(null);
+  const loadVersion = useRef(0);
 
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     try {
       const result = await api('/employee/assignments', { token });
+      if (version !== loadVersion.current) return;
       const ids = result.pending.map((item) => item.id);
       const fresh = ids.filter((id) => !knownPending.current.has(id));
       knownPending.current = new Set(ids);
 
-      if (hasLoaded.current && fresh.length) {
-        setDismissed(new Set());
-        playBeep();
-      }
+      if (hasLoaded.current && fresh.length) playBeep();
       hasLoaded.current = true;
 
       setData(result);
       setLastChecked(new Date());
       setError('');
     } catch (loadError) {
-      setError(loadError.message);
+      if (version === loadVersion.current) setError(loadError.message);
     }
   }, [token]);
 
@@ -226,6 +244,7 @@ export default function EmployeeDashboard({ token, user, onSignOut }) {
     const onFocus = () => load();
     window.addEventListener('focus', onFocus);
     return () => {
+      loadVersion.current += 1;
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
     };
@@ -234,85 +253,61 @@ export default function EmployeeDashboard({ token, user, onSignOut }) {
   const pending = data?.pending ?? [];
   const active = data?.active ?? [];
   const history = data?.history ?? [];
-  const modalItem = useMemo(
-    () => pending.find((item) => !dismissed.has(item.id)) || null,
-    [pending, dismissed]
-  );
-  const modalIndex = modalItem ? pending.findIndex((item) => item.id === modalItem.id) + 1 : 0;
+  const loaded = data !== null;
+  const primary = pending.length ? { to: '#job-offers', label: 'Review offers' }
+    : active.length ? { to: '#current-jobs', label: 'View current jobs' }
+    : { to: '#availability', label: 'Manage availability' };
 
   useEffect(() => {
-    if (!pending.length) return undefined;
-    document.title = `(${pending.length}) New job · OnMyAssist`;
-    return () => {
-      document.title = 'Employee dashboard: OnMyAssist';
-    };
+    document.title = pending.length ? `(${pending.length}) New job · OnMyAssist` : 'Driver dashboard: OnMyAssist';
   }, [pending.length]);
 
-  const dismissModal = useCallback(() => {
-    setDismissed(new Set(pending.map((item) => item.id)));
-    setModalDeclining(false);
-  }, [pending]);
-
   useEffect(() => {
-    if (!modalItem) return undefined;
-    setModalDeclining(false);
-    setModalNote('');
-    setActionError('');
-    const dialog = dialogRef.current;
-    if (!dialog.open) dialog.showModal();
-    return () => dialog.close();
-  }, [modalItem?.id]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog?.open) {
-      dialog.querySelector(modalDeclining ? 'textarea' : '[data-primary-action]')?.focus();
-    }
-  }, [modalItem?.id, modalDeclining]);
+    if (!loaded || !['#job-offers', '#current-jobs', '#job-history'].includes(hash)) return;
+    const section = document.getElementById(hash.slice(1));
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView();
+  }, [hash, loaded]);
 
   async function act(item, action, body) {
     setBusyId(item.id);
-    setActionError('');
+    setActionError(null);
     try {
       await api(`/employee/assignments/${item.id}/${action}`, {
         method: 'POST',
         token,
         ...(body ? { body: JSON.stringify(body) } : {})
       });
-    } catch (actionFailure) {
-      setActionError(actionFailure.message);
+    } catch (failure) {
+      setActionError({ id: item.id, message: failure.message });
     } finally {
-      setBusyId(null);
       await load();
-    }
-  }
-
-  function completeJob(item) {
-    if (window.confirm('Mark this job as completed? The customer will see it finished.')) {
-      act(item, 'complete');
+      setBusyId(null);
     }
   }
 
   return (
     <DashboardLayout
       user={user}
-      workspace="Assignments"
-      roleLabel="Employee"
+      workspace="Driver workspace"
+      roleLabel="Driver"
       title="Your assignments"
       intro="Review new offers, manage current jobs, and check your assignment history."
+      action={<Link to={primary.to} className="btn dashboard-primary">
+        {primary.label} <ArrowRight size={17} />
+      </Link>}
       onSignOut={onSignOut}
       navigation={
         <>
-          <Link to="#assignment-summary"><Calendar size={18} /> Overview</Link>
-          <Link to="#availability"><Clock size={18} /> Availability</Link>
-          <Link to="#job-offers"><Inbox size={18} /> New offers</Link>
-          <Link to="#current-jobs"><Briefcase size={18} /> Current jobs</Link>
-          <Link to="#job-history"><Check size={18} /> Job history</Link>
+          <DashboardJump to="#job-offers"><Inbox size={18} /> New offers</DashboardJump>
+          <DashboardJump to="#current-jobs"><Briefcase size={18} /> Current jobs</DashboardJump>
+          <DashboardJump to="#availability"><Clock size={18} /> Availability</DashboardJump>
+          <DashboardJump to="#job-history"><Check size={18} /> Job history</DashboardJump>
         </>
       }
     >
       <div className="admin-overview">
-        <section id="assignment-summary" className="admin-metrics employee-metrics"
+        <section className="admin-metrics dashboard-metrics--three"
           aria-label="Assignment summary" aria-busy={!data && !error}>
           <DashboardMetric to="#job-offers" icon={Inbox} label="New offers" value={data ? pending.length : null}
             detail="Awaiting reply" tone="gold" />
@@ -323,25 +318,19 @@ export default function EmployeeDashboard({ token, user, onSignOut }) {
             detail="Job history" tone="navy" />
         </section>
 
-        <EmployeeAvailability token={token} />
+        <p className="visually-hidden" role="status">
+          {loaded ? `${pending.length} ${pending.length === 1 ? 'offer' : 'offers'} awaiting reply.` : ''}
+        </p>
 
-        {error && (
-          <p className="alert" role="alert">
-            {error}
-          </p>
-        )}
-
-        {!data && !error && <p className="loading-note">Loading your jobs…</p>}
-
-        {actionError && !modalItem && (
-          <p className="alert" role="alert">
-            {actionError}
-          </p>
-        )}
+        {error && <div className="dashboard-feedback">
+          <p className="alert" role="alert">{error}</p>
+          <button type="button" className="btn btn--ghost btn--small" onClick={load}>Try again</button>
+        </div>}
+        {!data && !error && <p className="admin-panel muted" role="status">Loading your jobs…</p>}
 
         {data && (
           <>
-            <section className="admin-panel employee-panel" id="job-offers">
+            <section className="admin-panel employee-panel" id="job-offers" tabIndex={-1}>
               <div className="admin-panel__head">
                 <div><h2>New offers</h2><p>Assignments waiting for your answer</p></div>
                 <span className="jobcheck muted">
@@ -350,7 +339,7 @@ export default function EmployeeDashboard({ token, user, onSignOut }) {
               </div>
 
               {pending.length === 0 ? (
-                <p className="muted">No offers waiting. New assignments pop up here automatically.</p>
+                <p className="dashboard-empty">New offers will appear here when dispatch assigns you a job.</p>
               ) : (
                 <ul className="request-list">
                   {pending.map((item) => (
@@ -362,7 +351,10 @@ export default function EmployeeDashboard({ token, user, onSignOut }) {
                         </div>
                         <span className="badge badge--new">New offer</span>
                       </div>
+                      <TripSummary request={item.request} />
                       <JobFacts request={item.request} assignedAt={item.assignedAt} />
+                      <PaymentStatus request={item.request} />
+                      {actionError?.id === item.id && <p className="alert" role="alert">{actionError.message}</p>}
                       <details className="dashboard-details">
                         <summary>Job details</summary>
                         <AnswerList request={item.request} />
@@ -372,13 +364,13 @@ export default function EmployeeDashboard({ token, user, onSignOut }) {
                           type="button"
                           className="btn btn--small"
                           onClick={() => act(item, 'accept')}
-                          disabled={busyId === item.id}
+                          disabled={busyId !== null}
                         >
                           Accept job
                         </button>
                         <DeclineControl
                           id={item.id}
-                          busy={busyId === item.id}
+                          busy={busyId !== null}
                           onConfirm={(note) => act(item, 'decline', { note })}
                         />
                       </div>
@@ -387,110 +379,44 @@ export default function EmployeeDashboard({ token, user, onSignOut }) {
                 </ul>
               )}
             </section>
-
-            <section className="admin-panel employee-panel" id="current-jobs">
+            <section className="admin-panel employee-panel" id="current-jobs" tabIndex={-1}>
               <div className="admin-panel__head"><div><h2>Current jobs</h2><p>Accepted assignments and jobs in progress</p></div></div>
               {active.length === 0 ? (
-                <p className="muted">You have no current jobs.</p>
+                <p className="dashboard-empty">Accept an offer to see it here.</p>
               ) : (
                 <ul className="request-list">
                   {active.map((item) => (
                     <ActiveJob
                       key={item.id}
                       item={item}
-                      busy={busyId === item.id}
+                      busy={busyId !== null}
                       onStart={(job) => act(job, 'start')}
-                      onComplete={completeJob}
+                      onComplete={(job) => act(job, 'complete')}
+                      failure={actionError?.id === item.id ? actionError.message : ''}
                     />
                   ))}
                 </ul>
               )}
             </section>
 
-            <section className="admin-panel employee-panel" id="job-history">
-              <div className="admin-panel__head"><div><h2>Job history</h2><p>Past assignments and your replies</p></div></div>
-              {history.length === 0 ? (
-                <p className="muted">You have no past assignments.</p>
-              ) : (
-                <ul className="request-list">
-                  {history.map((item) => (
-                    <RecentJob key={item.id} item={item} />
-                  ))}
-                </ul>
-              )}
-            </section>
           </>
         )}
-      </div>
-
-      {modalItem && (
-        <dialog
-          className="jobmodal__dialog"
-          aria-labelledby="jobmodal-title"
-          ref={dialogRef}
-          onCancel={(event) => {
-            event.preventDefault();
-            dismissModal();
-          }}
-        >
-          <header className="jobmodal__header">
-            <span className="jobmodal__icon"><Inbox size={22} /></span>
-            <div>
-              <p className="jobmodal__count">
-                {pending.length > 1 ? `Offer ${modalIndex} of ${pending.length}` : 'New assignment'}
-              </p>
-              <h2 id="jobmodal-title">{modalItem.request.serviceName}</h2>
-              <p className="jobmodal__reference">{modalItem.request.reference}</p>
-            </div>
-          </header>
-
-          <div className="jobmodal__body">
-            <JobFacts request={modalItem.request} assignedAt={modalItem.assignedAt} />
-            <h3 className="jobmodal__label">Job details</h3>
-            <AnswerList request={modalItem.request} />
-
-            {modalDeclining && (
-              <div className="field jobmodal__reason">
-                <label htmlFor="jobmodal-decline-note">
-                  Reason <span className="hint">(optional)</span>
-                </label>
-                <textarea
-                  id="jobmodal-decline-note"
-                  value={modalNote}
-                  onChange={(event) => setModalNote(event.target.value)}
-                  placeholder="Let the office know why you cannot take this job."
-                />
-              </div>
+        <EmployeeAvailability token={token} />
+        {data && (
+          <section className="admin-panel employee-panel" id="job-history" tabIndex={-1}>
+            <div className="admin-panel__head"><div><h2>Job history</h2><p>Past assignments and your replies</p></div></div>
+            {history.length === 0 ? (
+              <p className="dashboard-empty">Past assignments will appear here.</p>
+            ) : (
+              <ul className="request-list">
+                {history.map((item) => (
+                  <RecentJob key={item.id} item={item} />
+                ))}
+              </ul>
             )}
-          </div>
-
-          <footer className="jobmodal__footer">
-            {actionError && <p className="alert" role="alert">{actionError}</p>}
-            <div className="jobactions">
-              <button
-                type="button"
-                className={`btn${modalDeclining ? ' btn--danger' : ''}`}
-                data-primary-action
-                onClick={() => modalDeclining ? act(modalItem, 'decline', { note: modalNote }) : act(modalItem, 'accept')}
-                disabled={busyId === modalItem.id}
-              >
-                {modalDeclining ? 'Confirm decline' : 'Accept job'}
-              </button>
-              <button
-                type="button"
-                className={`btn btn--ghost${modalDeclining ? '' : ' btn--danger'}`}
-                onClick={() => setModalDeclining(!modalDeclining)}
-                disabled={busyId === modalItem.id}
-              >
-                {modalDeclining ? 'Back' : 'Decline'}
-              </button>
-              <button type="button" className="btn btn--ghost jobmodal__later" onClick={dismissModal}>
-                Decide later
-              </button>
-            </div>
-          </footer>
-        </dialog>
-      )}
+          </section>
+        )}
+      </div>
     </DashboardLayout>
   );
 }

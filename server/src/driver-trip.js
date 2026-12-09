@@ -1,4 +1,13 @@
-import { isTripDate, isTripTime, tripPickupWindow } from '../../shared/driver-trip.mjs';
+import {
+  isTripDate,
+  isTripTime,
+  normalizeRiderCity,
+  normalizeRiderName,
+  normalizeRiderPhone,
+  RIDER_CITY_ERROR,
+  RIDER_NAME_ERROR,
+  tripPickupWindow
+} from '../../shared/driver-trip.mjs';
 import { isBookingPhone } from './services.js';
 
 export function validateDriverTrip(input, choices, booker, phone, errors, now = new Date()) {
@@ -49,13 +58,47 @@ export function validateDriverTrip(input, choices, booker, phone, errors, now = 
   }
 
   if (choices.rider?.id === 'add_contact') {
-    const name = text('riderContact.name', input?.riderContact?.name, 120, 'a rider name');
+    const name = normalizeRiderName(input?.riderContact?.name) ?? '';
+    if (!name) error('riderContact.name', RIDER_NAME_ERROR);
     const rawPhone = input?.riderContact?.phone;
-    const riderPhone = typeof rawPhone === 'string' ? rawPhone.trim() : '';
-    if (!isBookingPhone(riderPhone)) error('riderContact.phone', 'Enter a valid phone number with at least seven digits.');
-    trip.riderContact = { name, phone: riderPhone };
-  } else if (booker) {
+    const riderPhone = normalizeRiderPhone(rawPhone) ?? '';
+    if (!isBookingPhone(typeof rawPhone === 'string' ? rawPhone.trim() : '')) {
+      error('riderContact.phone', 'Enter a valid phone number with at least seven digits.');
+    }
+    const city = normalizeRiderCity(input?.riderContact?.city);
+    if (!city) error('riderContact.city', RIDER_CITY_ERROR);
+    trip.riderContact = { name, phone: riderPhone, city };
+  } else if (booker && choices.rider?.id === 'for_me') {
     trip.riderContact = { name: booker.display_name, phone };
   }
   return trip;
+}
+
+// The basic Driver Assist form sends the rider choice on its own. Self uses the
+// authenticated booker's name and the answered booking phone, so a city sent for
+// self has no effect.
+export function validateBookingRider(rider, booker, bookingPhone, errors) {
+  if (rider === undefined) return undefined;
+  if (!rider || typeof rider !== 'object' || Array.isArray(rider)) {
+    errors.rider = 'Choose who will ride.';
+    return undefined;
+  }
+  const { kind } = rider;
+  if (kind === 'self') {
+    return { name: booker?.display_name ?? '', phone: bookingPhone };
+  }
+  if (kind !== 'contact') {
+    errors.rider = 'Choose who will ride.';
+    return undefined;
+  }
+  const name = normalizeRiderName(rider.name) ?? '';
+  if (!name) errors['rider.name'] = RIDER_NAME_ERROR;
+  const rawPhone = rider.phone;
+  const phone = normalizeRiderPhone(rawPhone) ?? '';
+  if (!isBookingPhone(typeof rawPhone === 'string' ? rawPhone.trim() : '')) {
+    errors['rider.phone'] = 'Enter a valid phone number with at least seven digits.';
+  }
+  const city = normalizeRiderCity(rider.city);
+  if (!city) errors['rider.city'] = RIDER_CITY_ERROR;
+  return { name, phone, city };
 }

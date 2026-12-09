@@ -5,6 +5,7 @@ import mysql from 'mysql2/promise';
 import { config } from '../src/config.js';
 import { pool } from '../src/db.js';
 import { hashPassword } from '../src/auth.js';
+import { DRIVER_ASSIST_SLUG } from '../src/driver-booking.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -33,65 +34,24 @@ async function runSchema() {
   }
 }
 
-const services = [
-  {
-    slug: 'driver-assist',
-    name: 'Driver Assist',
-    category: 'Drivers',
-    tagline: 'A checked driver for your own car, billed by the hour.',
-    description:
-      'Use it for a night out, a long drive home, a hospital run, or a day when you would rather sit in the back. The driver meets you at your vehicle and works to your schedule.',
-    rate_amount: 349,
-    rate_unit: 'hour',
-    payment_timing: 'Pay at booking',
-    image_url: '/images/service-driver.jpg',
-    includes: [
-      'Licence and background checked before the first trip',
-      'Two hour minimum, with extensions agreed on the road',
-      'Fuel and parking billed at actual cost',
-      'Most drivers reach you within 45 minutes'
-    ],
-    sort_order: 1
-  },
-  {
-    slug: 'bodyguard',
-    name: 'Personal Protection',
-    category: 'Bodyguards',
-    tagline: 'Protection officers for events and daily movement.',
-    description:
-      'Officers who have served in the armed forces or the police. Book them for a wedding, a travel day, a site visit, or a period when the family wants someone steady nearby.',
-    rate_amount: 1199,
-    rate_unit: 'hour',
-    payment_timing: 'Pay after the assignment',
-    image_url: '/images/service-bodyguard.jpg',
-    includes: [
-      'Service or police record verified by a coordinator',
-      'Plain clothes or uniformed, at your choice',
-      'Advance site visit before the assignment',
-      'A named coordinator receives a report each day'
-    ],
-    sort_order: 2
-  },
-  {
-    slug: 'home-help',
-    name: 'Home Help',
-    category: 'Household',
-    tagline: 'Help with cleaning, cooking, and the daily run of a house.',
-    description:
-      'Helpers who work to a checklist you set. Book a deep clean before a festival, a weekly slot, or cover while you are away.',
-    rate_amount: 199,
-    rate_unit: 'hour',
-    payment_timing: 'Pay after the visit',
-    image_url: '/images/service-homehelp.jpg',
-    includes: [
-      'One helper, three hour minimum per visit',
-      'The helper brings supplies and equipment',
-      'The same helper on repeat visits where possible',
-      'A supervisor calls you after the first booking'
-    ],
-    sort_order: 3
-  }
-];
+const driverAssist = {
+  name: 'Driver Assist',
+  category: 'Drivers',
+  tagline: 'A checked driver for your own car, billed by the hour.',
+  description:
+    'Use it for a night out, a long drive home, a hospital run, or a day when you would rather sit in the back. The driver meets you at your vehicle and works to your schedule.',
+  rate_amount: 349,
+  rate_unit: 'hour',
+  payment_timing: 'Pay at booking',
+  image_url: '/images/service-driver.jpg',
+  includes: [
+    'Licence and background checked before the first trip',
+    'Two hour minimum, with extensions agreed on the road',
+    'Fuel and parking billed at actual cost',
+    'Most drivers reach you within 45 minutes'
+  ],
+  sort_order: 1
+};
 
 const contactFields = [
   { key: 'contact_phone', label: 'Contact phone', type: 'phone', required: true },
@@ -99,42 +59,20 @@ const contactFields = [
   { key: 'start_time', label: 'Start time', type: 'time', required: true }
 ];
 
-const defaultFormFields = {
-  'driver-assist': [
-    ...contactFields,
-    { key: 'pickup_location', label: 'Pickup location', type: 'location', required: true },
-    { key: 'pickup_address', label: 'Pickup address', type: 'textarea', required: true },
-    { key: 'destination', label: 'Destination', type: 'text', required: false },
-    {
-      key: 'transmission',
-      label: 'Your car',
-      type: 'select',
-      required: true,
-      options: ['Manual', 'Automatic']
-    }
-  ],
-  bodyguard: [
-    ...contactFields,
-    { key: 'site_location', label: 'Assignment location', type: 'location', required: true },
-    { key: 'site_address', label: 'Address', type: 'textarea', required: true },
-    { key: 'officers', label: 'Number of officers', type: 'number', required: true },
-    {
-      key: 'dress',
-      label: 'Dress',
-      type: 'select',
-      required: true,
-      options: ['Plain clothes', 'Uniformed']
-    }
-  ],
-  'home-help': [
-    ...contactFields,
-    { key: 'home_location', label: 'Home location', type: 'location', required: true },
-    { key: 'home_address', label: 'Address', type: 'textarea', required: true },
-    { key: 'tasks', label: 'What needs doing', type: 'textarea', required: false }
-  ]
-};
-
-const defaultDurations = { 'driver-assist': 120, bodyguard: 240, 'home-help': 180 };
+const defaultFormFields = [
+  ...contactFields,
+  { key: 'pickup_location', label: 'Pickup location', type: 'location', required: true },
+  { key: 'pickup_address', label: 'Pickup address', type: 'textarea', required: true },
+  { key: 'destination', label: 'Destination', type: 'text', required: false },
+  {
+    key: 'transmission',
+    label: 'Your car',
+    type: 'select',
+    required: true,
+    options: ['Manual', 'Automatic']
+  }
+];
+const defaultDuration = 120;
 
 // Brings an existing database up to the current schema without touching its rows.
 async function migrate() {
@@ -154,6 +92,11 @@ async function migrate() {
   }
   if (!present.has('form_fields')) {
     await pool.query('ALTER TABLE services ADD COLUMN form_fields JSON NULL AFTER includes');
+    const [result] = await pool.execute(
+      'UPDATE services SET form_fields = ?, duration_minutes = ? WHERE slug = ? AND form_fields IS NULL',
+      [JSON.stringify(defaultFormFields), defaultDuration, DRIVER_ASSIST_SLUG]
+    );
+    if (result.affectedRows) console.log('Added starter request fields to Driver Assist');
     console.log('Added services.form_fields');
   }
   if (!present.has('driver_booking_settings')) {
@@ -163,14 +106,6 @@ async function migrate() {
     if (!present.has(column)) {
       await pool.query(`ALTER TABLE services ADD COLUMN ${column} INT UNSIGNED NOT NULL DEFAULT 1`);
     }
-  }
-
-  for (const [slug, fields] of Object.entries(defaultFormFields)) {
-    const [result] = await pool.execute(
-      'UPDATE services SET form_fields = ?, duration_minutes = ? WHERE slug = ? AND form_fields IS NULL',
-      [JSON.stringify(fields), defaultDurations[slug], slug]
-    );
-    if (result.affectedRows) console.log(`Added starter request fields to "${slug}"`);
   }
 }
 
@@ -208,8 +143,32 @@ async function migrateStaff() {
     await pool.query('ALTER TABLE users ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER area_id');
     console.log('Added employee columns to users');
   }
+  for (const [column, type] of [['login_mobile', 'VARCHAR(20)'], ['login_email', 'VARCHAR(190)']]) {
+    if (!users.has(column)) {
+      await pool.query(`ALTER TABLE users ADD COLUMN ${column} ${type} NULL AFTER is_active`);
+      console.log(`Added users.${column}`);
+    }
+  }
+  const [indexes] = await pool.query(
+    `SELECT DISTINCT INDEX_NAME AS name FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users'`,
+    [config.db.database]
+  );
+  const presentIndexes = new Set(indexes.map((index) => index.name));
+  for (const [index, column] of [['uniq_users_login_mobile', 'login_mobile'], ['uniq_users_login_email', 'login_email']]) {
+    if (!presentIndexes.has(index)) {
+      await pool.query(`ALTER TABLE users ADD UNIQUE KEY ${index} (${column})`);
+      console.log(`Added users.${index}`);
+    }
+  }
 
   const requests = await columnsOf('service_requests');
+  if (!requests.has('payment_method')) {
+    const migration = await readFile(path.join(here, '..', 'sql', 'driver-assist-payment.sql'), 'utf8');
+    for (const statement of migration.split(';').map((sql) => sql.trim()).filter(Boolean)) {
+      await pool.query(statement);
+    }
+  }
   if (!requests.has('driver_booking_snapshot')) {
     await pool.query('ALTER TABLE service_requests ADD COLUMN driver_booking_snapshot JSON NULL');
   }
@@ -226,6 +185,14 @@ async function migrateStaff() {
     await pool.query(
       'ALTER TABLE service_requests ADD COLUMN updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at'
     );
+  }
+
+  const tripContacts = await columnsOf('customer_trip_contacts');
+  if (!tripContacts.has('updated_at')) {
+    await pool.query(
+      'ALTER TABLE customer_trip_contacts ADD COLUMN updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at'
+    );
+    console.log('Added customer_trip_contacts.updated_at');
   }
   if (requests.get('status')?.includes("'confirmed'")) {
     await pool.query(
@@ -281,35 +248,34 @@ const demoUsers = [
 ];
 
 async function seed() {
-  const [rows] = await pool.query('SELECT COUNT(*) AS count FROM services');
-  if (rows[0].count > 0) {
-    console.log(`Seed skipped, ${rows[0].count} services already present`);
+  const [[existing]] = await pool.execute('SELECT id FROM services WHERE slug = ?', [DRIVER_ASSIST_SLUG]);
+  if (existing) {
+    console.log('Service seed skipped, Driver Assist already present');
     return;
   }
 
-  for (const service of services) {
-    await pool.execute(
-      `INSERT INTO services
-        (slug, name, category, tagline, description, rate_amount, rate_unit,
-         payment_timing, image_url, includes, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        service.slug,
-        service.name,
-        service.category,
-        service.tagline,
-        service.description,
-        service.rate_amount,
-        service.rate_unit,
-        service.payment_timing,
-        service.image_url,
-        JSON.stringify(service.includes),
-        service.sort_order
-      ]
-    );
-  }
-
-  console.log(`Seeded ${services.length} services`);
+  await pool.execute(
+    `INSERT INTO services
+      (slug, name, category, tagline, description, rate_amount, rate_unit, duration_minutes,
+       payment_timing, image_url, includes, form_fields, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      DRIVER_ASSIST_SLUG,
+      driverAssist.name,
+      driverAssist.category,
+      driverAssist.tagline,
+      driverAssist.description,
+      driverAssist.rate_amount,
+      driverAssist.rate_unit,
+      defaultDuration,
+      driverAssist.payment_timing,
+      driverAssist.image_url,
+      JSON.stringify(driverAssist.includes),
+      JSON.stringify(defaultFormFields),
+      driverAssist.sort_order
+    ]
+  );
+  console.log('Seeded Driver Assist');
 }
 
 async function seedUsers() {
@@ -333,8 +299,8 @@ async function seedUsers() {
 
 try {
   await runSchema();
-  await seed();
   await migrate();
+  await seed();
   await seedUsers();
   await migrateStaff();
 } catch (error) {

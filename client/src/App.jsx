@@ -12,17 +12,21 @@ import LoginPage from './pages/LoginPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 
 const titles = {
-  '/': 'OnMyAssist: vetted drivers, bodyguards, and home help',
+  '/': 'OnMyAssist: vetted drivers in Hyderabad',
   '/services': 'Services: OnMyAssist',
   '/about': 'About OnMyAssist',
   '/contact': 'Contact OnMyAssist',
   '/book': 'Book a service: OnMyAssist',
   '/login': 'Sign in: OnMyAssist',
   '/dashboard/customer': 'Customer dashboard: OnMyAssist',
-  '/dashboard/employee': 'Employee dashboard: OnMyAssist',
+  '/dashboard/customer/current': 'Current bookings: OnMyAssist',
+  '/dashboard/customer/history': 'Booking history: OnMyAssist',
+  '/dashboard/customer/contacts': 'Saved trip contacts: OnMyAssist',
+  '/dashboard/employee': 'Driver dashboard: OnMyAssist',
   '/dashboard/admin': 'Admin dashboard: OnMyAssist',
   '/dashboard/admin/requests': 'Requests: OnMyAssist admin',
   '/dashboard/admin/employees': 'Employees: OnMyAssist admin',
+  '/dashboard/admin/payouts': 'Payouts: OnMyAssist admin',
   '/dashboard/admin/areas': 'Areas: OnMyAssist admin',
   '/dashboard/admin/services': 'Services: OnMyAssist admin'
 };
@@ -32,8 +36,9 @@ function ScrollAndTitle() {
 
   useEffect(() => {
     if (hash) {
-      const target = document.querySelector(hash);
+      const target = document.getElementById(hash.slice(1));
       if (target) {
+        if (target.tabIndex === -1 && target.hasAttribute('tabindex')) target.focus({ preventScroll: true });
         target.scrollIntoView();
         return;
       }
@@ -43,6 +48,7 @@ function ScrollAndTitle() {
 
   useEffect(() => {
     document.title = titles[pathname] || 'OnMyAssist';
+    if (!window.location.hash) document.getElementById('dashboard-heading')?.focus({ preventScroll: true });
   }, [pathname]);
 
   return null;
@@ -50,7 +56,7 @@ function ScrollAndTitle() {
 
 export default function App() {
   const { pathname } = useLocation();
-  const isDashboard = /^\/dashboard\/(?:admin|customer|employee)(?:\/|$)/i.test(pathname);
+  const isDashboard = /^\/dashboard\/(?:admin|customer|driver|employee)(?:\/|$)/i.test(pathname);
 
   return (
     <>
@@ -59,7 +65,7 @@ export default function App() {
       </a>
       <ScrollAndTitle />
       {!isDashboard && <Header />}
-      <main id="main">
+      <main id="main" tabIndex={-1}>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/services" element={<ServicesPage />} />

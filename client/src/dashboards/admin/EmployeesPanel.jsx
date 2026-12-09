@@ -228,6 +228,8 @@ export default function EmployeesPanel({ token, monitor }) {
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [search, setSearch] = useState('');
+  const [areaFilter, setAreaFilter] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -252,11 +254,15 @@ export default function EmployeesPanel({ token, monitor }) {
 
   const isReady = employeesLoaded && services !== null;
   const panelError = error || monitor.error;
+  const visible = employees.filter((employee) =>
+    (!areaFilter || String(employee.area?.id ?? '') === areaFilter) &&
+    [employee.displayName, employee.username, employee.phone].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase()))
+  );
 
   return (
     <section className="dash-section">
       <div className="dash-section__head">
-        <h2>Employee roster</h2>
+        <h2>{adding ? 'New employee' : editingId ? 'Employee details' : 'Employee roster'}</h2>
         {isReady && !adding && !editingId && (
           <button type="button" className="btn btn--small" onClick={() => setAdding(true)}>
             Add employee
@@ -285,9 +291,22 @@ export default function EmployeesPanel({ token, monitor }) {
 
       {!isReady && !panelError && <p className="loading-note">Loading employees…</p>}
 
+      {employeesLoaded && employees.length > 0 && !adding && !editingId && (
+        <div className="dispatch-tools roster-tools">
+          <label>Search employees
+            <input type="search" placeholder="Name, username or phone" value={search} onChange={(event) => setSearch(event.target.value)} />
+          </label>
+          <label>Service area
+            <select value={areaFilter} onChange={(event) => setAreaFilter(event.target.value)}>
+              <option value="">All areas</option>
+              {areas.map((area) => <option key={area.id} value={area.id}>{area.name}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
       {employeesLoaded && !adding && !editingId && (
-        <ul className="emp-list">
-          {employees.map((employee) => (
+        visible.length ? <ul className="emp-list">
+          {visible.map((employee) => (
             <li key={employee.id} className="emp-row">
               <div className="emp-row__top">
                 <strong>{employee.displayName}</strong>
@@ -317,8 +336,7 @@ export default function EmployeesPanel({ token, monitor }) {
               </div>
             </li>
           ))}
-          {employees.length === 0 && <p className="muted">No employees yet.</p>}
-        </ul>
+        </ul> : <p className="dashboard-empty">{employees.length ? 'No employees match these filters.' : 'No employees yet.'}</p>
       )}
     </section>
   );

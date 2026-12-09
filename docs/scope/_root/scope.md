@@ -11,10 +11,19 @@ Customers can plan a driver trip from `/book?service=driver-assist&step=where`. 
 | --- | --- | --- | --- |
 | 1 | Booking and review | Current | existing |
 | 2 | Service form settings | Current | existing |
-| 3 | Driver Assist booking settings | Driver Assist trip request | in-progress |
-| 4 | Trip choices and rider details | Driver Assist trip request | in-progress |
-| 5 | Map pickup | Driver Assist trip request | in-progress |
-| 6 | Driver preference | Driver Assist trip request | planned |
+| 7 | Driver Assist only | Current | done |
+| 8 | Driver Assist admin catalog | Next booking release | in-progress |
+| 9 | Driver Assist rates and vehicle options | Next booking release | in-progress |
+| 10 | Plan a Driver Assist trip | Next booking release | done |
+| 11 | Driver Assist price and payment | Next booking release | in-progress |
+| 12 | Booking sign in and saved trip contacts | Next booking release | in-progress |
+| 13 | Booking popup sign up | Next booking release | in-progress |
+| 14 | Remove Discard draft option | Next booking release | in-progress |
+| 15 | Customer dashboard redesign | Customer dashboard | in-progress |
+| 3 | Driver Assist booking settings | Earlier work | in-progress |
+| 4 | Trip choices and rider details | Earlier work | in-progress |
+| 5 | Map pickup | Earlier work | in-progress |
+| 6 | Driver preference | Earlier work | planned |
 
 ## Current
 
@@ -30,7 +39,158 @@ Admins can edit the fields shown for each service.
 
 Code area: `client/src/dashboards/admin/ServicesPanel.jsx` and `server/src/services.js`.
 
-## Driver Assist trip request
+### 7. Driver Assist only · done · Prototype
+
+Offer Driver Assist to customers and pause generic service creation while you design a separate booking flow for each service.
+
+**Done when** both public booking bars offer only Driver Assist and take you to its existing booking page. Customers can only start new bookings for Driver Assist. The admin panel has no option to create a service, and admins can still manage existing services and requests.
+
+- [x] Build it: `/develop Driver Assist only`
+
+Code in `client/src/components/BookingCard.jsx`, `client/src/pages/ServicesPage.jsx`, and `server/src/routes/public.js`.
+
+## Next booking release
+
+### 8. Driver Assist admin catalog · in-progress
+
+Keep Driver Assist as the only service shown in the admin dashboard. Preserve request history for Personal Protection and Home Help.
+
+Code in `server/src/routes/admin.js`, `client/src/dashboards/admin/ServicesPanel.jsx`, and `server/scripts/setup.js`.
+
+**Done when** you see only Driver Assist in the admin service catalog and staff can still find requests for the removed services with their original details.
+
+- [x] Design it (spec): [0004](../../specs/_root/0004-driver-assist-admin-catalog.md)
+- [x] Build it: `/develop Driver Assist admin catalog`
+  - [x] Clean up the two local demo services and verify request history (`AC-2`, `AC-4`).
+  - [x] Keep only Driver Assist in the admin catalog and fresh setup (`AC-1`, `AC-3`, `AC-4`).
+- [ ] Verify it: `/check verify Driver Assist admin catalog`
+- [ ] Test it: `/test Driver Assist admin catalog`
+
+### 9. Driver Assist rates and vehicle options · in-progress
+
+Set the hourly charge, car types, and transmission types in Driver Assist settings.
+
+**Done when** you can save the hourly rate and manage the car type and transmission choices. You can upload a square image for each choice, and customers see the saved choices with small square images.
+
+- [x] Design it (spec): [0005](../../specs/_root/0005-driver-assist-rates-vehicle-options.md)
+- [x] Build it: `/develop Driver Assist rates and vehicle options`
+  - [x] Save the hourly rate, vehicle lists, and cropped images together in the admin editor (`AC-1`, `AC-2`, `AC-3`).
+  - [x] Show both choices in booking and check current selections and rates before submission (`AC-1`, `AC-4`, `AC-5`, `AC-6`).
+  - [x] Show the saved vehicle labels in request history (`AC-6`).
+- Code: [Admin editor](../../../client/src/dashboards/admin/VehicleOptionsEditor.jsx), [image storage](../../../server/src/driver-vehicle-images.js), [booking](../../../client/src/pages/BookPage.jsx), [request history](../../../client/src/dashboards/AnswerList.jsx)
+- [x] Verify it: `/check verify Driver Assist rates and vehicle options`
+  - An isolated app and database verified admin saves, keyboard cropping, image access, visitor booking through sign in, rate reconfirmation, hidden choice replacement, old draft recovery, and request history. A second isolated run with structured booking enabled covered the rest of spec 0005: hourly subtotal following the rate, per category distance rates, staff and customer history with the structured snapshot stable through renames and deletions, thumbnail replacement of an open draft without reconfirmation, rename and rate reconfirmation, the outdated client reload flow, and concurrent save and submit in both row lock orders against real MySQL.
+- [x] Test it: `/test Driver Assist rates and vehicle options`
+  - Durable coverage in `server/tests/driver-booking.test.mjs` and `server/tests/vehicle-draft.test.mjs` (`npm test --workspace server`, needs an isolated MySQL via `OMA_TEST_DB_*`, defaults to `127.0.0.1:3399`): vehicle id, visibility, and rate validation with fresh ids on creation, failed saves preserving live lists and image bytes, image access per role, image refreshes keeping checked bookings valid, hidden and renamed choices forcing re-review with stale rate recovery, snapshots stable through renames, deletions, and both lock orders, pre-release request readability, and the draft review rules.
+
+### 10. Plan a Driver Assist trip · done
+
+Open Plan your trip directly when a customer selects Driver Assist in structured booking mode. Use the original layout in spec 0006, built from the app's existing styles.
+
+**Done when** you can choose Pickup now or Schedule later, One way or Round trip, and For me or Another contact in three dropdowns. Schedule later asks for a pickup date and time. Another contact asks for their name, mobile number, and city. Get my location uses the existing GPS coordinates flow, and you can select a car type and transmission type from the admin choices.
+
+- [x] Design it (spec): [0006](../../specs/_root/0006-plan-driver-assist-trip.md)
+- [x] Build it: `/develop Plan a Driver Assist trip`
+  - [x] Open the planner from the existing booking entry and complete a Pickup now request for the booking customer with the existing pickup and vehicle controls (`AC-1`, `AC-2`, `AC-3`, `AC-4`, `AC-6`).
+  - [x] Complete a scheduled round trip for another rider, including city validation, draft recovery, and authorized request views (`AC-2`, `AC-5`, `AC-6`).
+  - [x] Verify existing links, GPS fallback, changed rates and choices, and legacy and unavailable modes before structured rollout (`AC-1`, `AC-3`, `AC-4`, `AC-5`, `AC-6`).
+- [x] Verify it: `/check verify Plan a Driver Assist trip`
+  - Both journeys and all four critical checks ran against an isolated app and database with structured booking on and synthetic rates: catalog, older links, sole structured, sole unavailable, and legacy entries; availability recovery without a draft write; area and date presets; the Pickup now and scheduled round trip submissions through sign in; city validation on both endpoints; draft restore to the city field; For me switching; category rates; renamed driver preference with confirmation; the disabled Favorite fallback; an extra Location field after the vehicle controls; GPS single initiation per click with a resolving browser fixture, denied permission, manual coordinates, independent search, and clear pin; disabled map and required pin configurations; and rate and hidden vehicle changes during review recovering to submission. A multiple service list could not be exercised at runtime because both service list APIs only ever return Driver Assist (the finished Driver Assist only scope item), so the Service picker advance was verified with a sole service in legacy mode instead.
+- [x] Test it: `/test Plan a Driver Assist trip`
+  - Durable coverage in `server/tests/rider-city.test.mjs` and `server/tests/planner-draft.test.mjs` (`npm test --workspace server`, needs an isolated MySQL via `OMA_TEST_DB_*`, defaults to `127.0.0.1:3399`): identical keyed rider city errors on the check and submission, the 120 UTF-16 unit boundary with trimming and Unicode city names, For me ignoring a supplied rider contact, pre-city snapshots readable by the booker, dispatch, and the assigned driver, and the client planner step composition plus draft rider contact preservation across rider switches and settings refreshes. The React page branches (entry modes and the restore to the city field) stay covered by the runtime verification because the suite tests pure modules only.
+
+### 11. Driver Assist price and payment · in-progress · GA
+
+Show the price before you book and let you choose how to pay.
+
+**Done when** you can enter the duration in hours, see the total calculated as the saved hourly rate multiplied by those hours, choose Pay online or Pay offline, and use Book now to submit. The booking shows the payment option and amount, and an online payment is marked paid only after confirmation.
+
+- [x] Design it (spec): [0007](../../specs/_root/0007-driver-assist-price-payment.md)
+- [x] Build it: `/develop Driver Assist price and payment`
+  - [x] Show the final hourly total, submit an offline booking, and record collection after the trip (`AC-1`, `AC-2`, `AC-6`, `AC-7`).
+  - [x] Complete Razorpay sandbox checkout, including confirmed payment, retry from My bookings, and the dispatch assignment guard (`AC-3`, `AC-6`, `AC-7`).
+  - [x] Handle payment deadlines, cancellations, late captures, and dashboard refunds (`AC-4`, `AC-5`, `AC-6`).
+- [ ] Verify it: `/check verify Driver Assist price and payment`
+  - Both journeys verified against an isolated app and MySQL on 127.0.0.1:3399 with a mocked Razorpay API: the full payment fixture (offline collection, submission dedup, order creation claims, capture, webhooks, refunds, deadlines, late captures, amount mismatches, flag changes, and rollback) and a mobile Chromium smoke (review totals, lost response recovery through reload, checkout dismissal, same order retry, and a failed attempt). Direct checks confirmed the whole hour and 24 hour caps, the provider maximum excluding online, and the live schema (payment columns, `fk_request_capture`, submission, receipt, and deadline indexes). Real Razorpay Test Mode and a public webhook were not reachable locally, so checkout ran through the mocked provider and overlay; contacting the real provider stays the open item for this box.
+- [x] Test it: `/test Driver Assist price and payment`
+  - Durable coverage in `server/tests/driver-payments.test.mjs` (`npm test --workspace server`, needs an isolated MySQL via `OMA_TEST_DB_*`, defaults to `127.0.0.1:3399`): the checkout terms contract and whole hour boundaries, one booking per submission UUID including reordered concurrent sends and reused UUID conflicts, offline collection rules, provider order reuse across claims and concurrent checkouts, signed capture verification, dispatch holds until paid, cancellation and the deadline sweep, late capture refunds, refund processing with a failed replacement and its audit trail, configuration flag changes, and webhook signature rejection. 76 tests pass in total.
+- [x] Review it (fresh model): `/check review Driver Assist price and payment`
+  - Reviewed by a fresh model against the builder's: Approve, no blockers or majors, five minors recorded in [2026-12-05-main.md](../../reviews/2026-12-05-main.md).
+- [x] Document it: `/document pr`
+  - PR description drafted as “Add Driver Assist checkout pricing and Razorpay test payments.”
+
+Code in `client/src/pages/BookPage.jsx`, `client/src/dashboards/CustomerDashboard.jsx`, `client/src/dashboards/admin/RequestsPanel.jsx`, `server/src/routes/payments.js`, and `server/src/driver-payments.js`.
+
+### 12. Booking sign in and saved trip contacts · in-progress
+
+Ask customers to sign in when they open booking. In the Driver Assist Details step, ask “Is the trip for you or a contact?” and let customers reuse contacts they have saved to their account.
+
+**Done when** opening `/book` or a direct booking link while signed out opens a login popup before showing booking options. After signing in, you continue from the booking link you opened. If you are already signed in as a customer, you see the booking options immediately. The Details step lets you book for yourself, choose a saved contact from a dropdown, or add a new contact. Booking for yourself uses your account phone and asks for a number for this trip only if the account number is missing or invalid. A saved contact uses their saved mobile number. When you add a contact, you enter their mobile number with their other details. A saved contact appears in future bookings for your account. You can remove a contact from the dropdown, and it stays removed in future bookings. Submitted bookings keep their original rider details.
+
+- [x] Design it (spec) [0008](../../specs/_root/0008-booking-sign-in-saved-contacts/index.md), including the approved phone field revision.
+- [x] Build it with `/develop Booking sign in and saved trip contacts`
+  - [x] Open booking after customer sign in and complete a self booking through Details and Review (`AC-1`, `AC-2`, `AC-5`, `AC-6`).
+  - [x] Save and reuse account contacts and carry the chosen rider into the request (`AC-2`, `AC-3`, `AC-5`, `AC-6`).
+  - [x] Remove contacts and preserve the active trip through refresh, retries, and account changes (`AC-4`, `AC-5`, `AC-6`).
+  - [x] Use the account mobile for self bookings and ask for a trip number only when needed. Keep previously sent requests retryable (`AC-2`, `AC-5`, `AC-6`).
+  - [x] Use the copied rider mobile for contact bookings and remove the general phone field in both modes (`AC-2`, `AC-3`, `AC-4`, `AC-6`).
+- [ ] Verify it with `/check verify Booking sign in and saved trip contacts`
+- [ ] Test it with `/test Booking sign in and saved trip contacts`
+
+Code in `client/src/pages/BookPage.jsx`, `client/src/components/booking/RiderFields.jsx`, `client/src/components/booking/riderDraft.js`, `client/src/components/booking/useTripContacts.js`, `server/src/trip-contacts.js`, `server/src/requests.js`, `server/src/routes/public.js`, and `server/src/routes/customer.js`.
+
+### 13. Booking popup sign up · in-progress
+
+Add a **Sign up** option inside the booking popup for new customers. Returning customers use **Sign in** with their existing credentials.
+
+**Done when** **Sign up** opens a form in the same popup that requires full name, an Indian mobile number, and password, with email optional. Customers enter their mobile number directly without choosing or entering a country code. After signing up, the customer is signed in and can continue booking. Returning customers sign in with their password and mobile number or email, or with their existing username.
+
+- [x] Build it: `/develop Booking popup sign up`
+  - [x] Add the nullable unique mobile and email sign in columns and generate collision free customer usernames (`AC-5`, `AC-6`).
+  - [x] Add registration and mobile, email, or username sign in within customer accounts (`AC-3`, `AC-4`, `AC-5`).
+  - [x] Add the **Sign up** mode in the booking popup and the shared identifier field on both customer forms (`AC-1`, `AC-2`, `AC-3`, `AC-4`).
+  - [x] Verify account isolation, empty contact lists, and no create action under a switched account (`AC-6`, `AC-7`).
+- [x] Update the sign up mobile field for India only: `/develop Booking popup sign up`
+
+Code in `client/src/components/LoginDialog.jsx`, `client/src/pages/LoginPage.jsx`, `server/src/routes/auth.js`, and `shared/account.mjs`.
+
+Spec [0009](../../specs/_root/0009-booking-popup-login-form.md), migration in `server/sql/schema.sql` and `server/scripts/setup.js`. Regression coverage in `server/tests/account-signup.test.mjs`.
+
+### 14. Remove Discard draft option · in-progress
+
+Take the **Discard draft** choice off the booking page and remove the code that served only that choice, so nothing else in booking changes.
+
+**Done when** no step of the booking page shows a Discard draft choice. Draft save and restore still work, and the draft still clears after a successful booking. Shared draft code and shared styles stay in place. Booking, review, and sending still work in the app check, and the test suite passes.
+
+- [x] Build it: `/develop Remove Discard draft option`
+- [x] Verify it: `/check verify Remove Discard draft option`
+  - An isolated app and database (fresh `oma_verify14` database on the test MySQL at 127.0.0.1:3399, app on 127.0.0.1:4414) drove a signed in legacy Driver Assist booking through the public UI. No Discard draft choice appeared on the Service, Location, Schedule, Details, or Review step, and the built client bundle contains no Discard draft text. Draft values (area, car type, transmission, coordinates, addresses, date, time, and rider mobile) survived a browser refresh on the Location step and on Review, and survived moving back and forward between steps. Sending the request from Review created booking REQ-00001 (₹698, status new) in the isolated database and landed on the customer dashboard showing the received booking. The saved draft was cleared by that booking, and the next booking visit started blank. Structured mode was not driven separately; the removed choice sat in the one shared booking form render, and the bundle search covers both modes.
+- [x] Test it: `/test Remove Discard draft option`
+  - Durable coverage in `server/tests/planner-draft.test.mjs` (`npm test --workspace server`, needs an isolated MySQL via `OMA_TEST_DB_*`, defaults to `127.0.0.1:3399`): four feature 14 tests pin the shared draft helpers that stayed after the choice was removed, namely a saved draft reading back unchanged, clearing leaving nothing to restore, empty or corrupt storage reading as an empty draft, and blocked storage being tolerated. The full suite passes with 97 tests. The React page branch (no Discard draft choice on any step) stays covered by the runtime verification above because the suite tests pure modules only.
+
+Code in `client/src/pages/BookPage.jsx`.
+
+## Customer dashboard
+
+### 15. Customer dashboard redesign · in-progress
+
+Split the single customer dashboard into an overview with three redirect cards and summary charts, paired with three dedicated sub dashboard pages for better search and organization.
+
+**Done when:** the main customer dashboard displays three cards that redirect to individual pages for Current bookings, Booking history, and Saved trip contacts, alongside a booking status pie or donut chart and a monthly activity bar chart built from existing booking request data. Each of the three sub dashboard pages includes search and filter options so you can organize and find items easily.
+
+- [x] Design it (spec): [0010](../../specs/_root/0010-customer-dashboard-redesign.md)
+- [x] Build it: `/develop Customer dashboard redesign`
+  - [x] Build the Overview route, navigation shell, account isolation, redirect cards, and interactive status donut and monthly bar charts (`AC-1`, `AC-2`, `AC-3`, `AC-4`, `AC-8`).
+  - [x] Build the Current bookings and Booking history subpages with search, filters, checkout handoff, and polling (`AC-1`, `AC-5`, `AC-6`, `AC-8`).
+  - [x] Build the Saved trip contacts subpage with search, city filter, sorting, and in place contact editing backed by `updated_at` (`AC-7`, `AC-8`).
+- [ ] Verify it: `/check verify Customer dashboard redesign`
+- [ ] Test it: `/test Customer dashboard redesign`
+
+Code in `client/src/dashboards/CustomerDashboard.jsx`, `client/src/dashboards/customer/`, `client/src/dashboards/admin.css`, `client/src/auth/AuthContext.jsx`, `client/src/components/booking/useTripContacts.js`, `client/src/pages/DashboardPage.jsx`, `client/src/pages/BookPage.jsx`, `client/src/App.jsx`, `server/src/trip-contacts.js`, `server/src/routes/customer.js`, `server/sql/schema.sql`, and `server/scripts/setup.js`.
+
+## Earlier work
+
+Use the tested pieces that fit the next release. Review the earlier rollout requirements for distance rates, map pickup, and favorite drivers against the new booking brief before taking them up again.
 
 ### 3. Driver Assist booking settings · in-progress
 
@@ -100,7 +260,7 @@ Offer an on demand driver or a favorite driver on the same location step. Carry 
 
 - [ ] Design it (spec): `/architect Driver preference`
 
-## Decisions for the specs
+## Decisions for the earlier specs
 
 Define what counts as Mini Outstation or Outstation, which trip choices affect pricing or coverage, and what pickup now promises about timing. Decide how customers get favorites, what dispatch does when a favorite is unavailable, and how configuration changes affect drafts already in progress.
 

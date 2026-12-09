@@ -1,8 +1,10 @@
 import { createApp } from './app.js';
+import { startPaymentSweep } from './driver-payments.js';
 import { config } from './config.js';
 import { checkDatabase, pool } from './db.js';
 
 const app = createApp();
+const stopPaymentSweep = startPaymentSweep();
 
 const server = app.listen(config.port, () => {
   console.log(`OnMyAssist API on http://localhost:${config.port}`);
@@ -17,6 +19,7 @@ checkDatabase()
 
 function shutdown(signal) {
   console.log(`${signal} received, closing server`);
+  stopPaymentSweep();
   server.close(async () => {
     await pool.end();
     process.exit(0);

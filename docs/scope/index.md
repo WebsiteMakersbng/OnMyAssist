@@ -2,4 +2,4 @@
 
 | Area | Scope | Progress |
 | --- | --- | --- |
-| Shared client and server work | [Driver Assist booking](_root/scope.md) | 2 in progress, 2 planned |
+| Shared client and server work | [Driver Assist booking](_root/scope.md) | 1 done and 6 in progress for the next release, 1 in progress for the customer dashboard, 4 earlier items on hold |

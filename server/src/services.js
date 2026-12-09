@@ -1,6 +1,10 @@
+import { publicCheckoutTerms, sandboxCheckoutEnabled } from './checkout-terms.js';
 // Shared rules for admin-defined services and the request forms customers fill in.
 
-import { DRIVER_ASSIST_SLUG, driverBookingMode, driverBookingSettingsFromRow } from './driver-booking.js';
+import { DRIVER_ASSIST_SLUG, driverBookingMode, driverBookingSettingsFromRow, serializeVehicleOptions } from './driver-booking.js';
+import { BOOKING_PHONE_RE, isBookingPhone } from '../../shared/driver-trip.mjs';
+
+export { isBookingPhone };
 
 export const FIELD_TYPES = [
   'text',
@@ -15,14 +19,10 @@ export const FIELD_TYPES = [
 ];
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_RE = /^[0-9+\-\s()]{7,20}$/;
+const PHONE_RE = BOOKING_PHONE_RE;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
 const MINUTES_PER_UNIT = new Map([['hour', 60], ['day', 1440]]);
-
-export function isBookingPhone(value) {
-  return PHONE_RE.test(value) && value.replace(/\D/g, '').length >= 7;
-}
 
 function parseJson(value, fallback) {
   if (value == null) return fallback;
@@ -53,7 +53,8 @@ function maximumBookingQuantity(minutesPerUnit, rateAmount) {
 export function serviceFromRow(row, { admin = false } = {}) {
   const minutesPerUnit = MINUTES_PER_UNIT.get(row.rate_unit);
   const mode = row.slug === DRIVER_ASSIST_SLUG && !admin ? driverBookingMode(row) : null;
-  return {
+  const checkout = mode === 'structured' && sandboxCheckoutEnabled();
+  const service = {
     id: row.id,
     slug: row.slug,
     name: row.name,
@@ -66,12 +67,12 @@ export function serviceFromRow(row, { admin = false } = {}) {
     bookingQuantity: minutesPerUnit ? {
       minutesPerUnit,
       min: Math.max(1, Math.ceil(row.duration_minutes / minutesPerUnit)),
-      max: maximumBookingQuantity(minutesPerUnit, row.rate_amount)
+      max: checkout ? 24 : maximumBookingQuantity(minutesPerUnit, row.rate_amount)
     } : null,
     paymentTiming: row.payment_timing,
     imageUrl: row.image_url,
     includes: parseJson(row.includes, []),
-    formFields: parseJson(row.form_fields, []),
+    formFields: parseJson(row.form_fields, []).filter(({ key }) => row.slug !== DRIVER_ASSIST_SLUG || key !== 'transmission'),
     sortOrder: row.sort_order,
     isActive: Boolean(row.is_active),
     ...(row.slug === DRIVER_ASSIST_SLUG && {
@@ -80,9 +81,11 @@ export function serviceFromRow(row, { admin = false } = {}) {
         driverServiceRevision: row.driver_service_revision
       }),
       ...(mode && { driverBookingMode: mode }),
+      ...(mode && mode !== 'unavailable' && { driverVehicleOptions: serializeVehicleOptions(row) }),
       ...(mode === 'structured' && { driverBookingSettings: driverBookingSettingsFromRow(row) })
     })
   };
+  return checkout ? { ...service, ...publicCheckoutTerms(service) } : service;
 }
 
 function cleanFields(raw, errors) {

@@ -1,32 +1,25 @@
-import { Router } from 'express';
+import { cancelPayment, dispatchAllowed } from '../driver-payment-state.js';
+import { mountDispatchPayments } from './payments.js';
+import { planVehicleSave, prepareVehicleOptions, vehicleImageHandler } from '../driver-vehicle-images.js';
+import { Router, json } from 'express';
 import { hashPassword } from '../auth.js';
 import { query } from '../db.js';
-import { DRIVER_ASSIST_SLUG, driverBookingEnabled, driverBookingSettingsFromRow, validDriverHourlyRate, validateDriverBookingSettings } from '../driver-booking.js';
+import { DRIVER_ASSIST_SLUG, driverBookingEnabled, driverBookingSettingsFromRow, validDriverHourlyRate, validateDriverBookingSettings, vehicleOptionsFromRow } from '../driver-booking.js';
 import { employeeServices } from '../employee-services.js';
 import { requireRole } from '../middleware.js';
 import { inTransaction, loadRequest, loadRequests } from '../requests.js';
-import { serviceFromRow, slugify, validateService } from '../services.js';
+import { serviceFromRow, validateService } from '../services.js';
 
 export const adminRouter = Router();
 
 adminRouter.use(requireRole('admin'));
+mountDispatchPayments(adminRouter);
 
 const REQUEST_STATUSES = ['new', 'assigned', 'accepted', 'in_progress', 'completed', 'cancelled'];
 // Statuses an admin may set directly. 'new' clears the current assignment.
 const ADMIN_SETTABLE = ['new', 'completed', 'cancelled'];
 const ASSIGNABLE_STATUSES = ['new', 'assigned'];
 const PHONE_RE = /^[0-9+\-\s()]{7,20}$/;
-
-async function uniqueSlug(name, ignoreId = 0) {
-  const base = slugify(name);
-  let slug = base;
-  let suffix = 2;
-  // A handful of services at most, so a simple probe loop is fine.
-  while ((await query('SELECT id FROM services WHERE slug = ? AND id <> ?', [slug, ignoreId])).length) {
-    slug = `${base}-${suffix++}`;
-  }
-  return slug;
-}
 
 function parseId(value) {
   if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value))) return null;
@@ -39,7 +32,7 @@ async function checkServiceRemoval(db, id) {
     `SELECT id FROM service_requests WHERE service_id = ? AND status NOT IN ('completed', 'cancelled') LIMIT 1`,
     [id]
   );
-  if (openRequest) return { status: 409, error: 'Complete or cancel this service’s open requests before deactivating or deleting it.' };
+  if (openRequest) return { status: 409, error: 'Complete or cancel this service’s open requests before deactivating it.' };
   return null;
 }
 
@@ -53,61 +46,18 @@ const driverServiceConflict = {
   error: 'Driver Assist changed since you opened it. Reload the current service before reapplying your changes.'
 };
 
-function unsupportedDriverSettings(errors) {
-  errors.driverBookingSettings = 'Booking settings can only be updated on the Driver Assist service.';
-}
-
 adminRouter.get('/services', async (req, res, next) => {
   try {
-    const rows = await query('SELECT * FROM services ORDER BY sort_order ASC, id ASC');
+    const rows = await query('SELECT * FROM services WHERE slug = ?', [DRIVER_ASSIST_SLUG]);
     res.set('Cache-Control', 'no-store').json({ services: rows.map(adminServiceFromRow) });
   } catch (error) {
     next(error);
   }
 });
 
-adminRouter.post('/services', async (req, res, next) => {
-  const { errors, values } = validateService(req.body || {});
-  if (req.body?.driverBookingSettings !== undefined) unsupportedDriverSettings(errors);
-  if (Object.keys(errors).length) {
-    return res.status(400).json({ error: 'Validation failed', details: errors });
-  }
+adminRouter.get('/services/:id/vehicle-images/:imageId', vehicleImageHandler(true));
 
-  try {
-    const slug = await uniqueSlug(values.name);
-    const [{ next: sortOrder }] = await query(
-      'SELECT COALESCE(MAX(sort_order), 0) + 1 AS next FROM services'
-    );
-    const result = await query(
-      `INSERT INTO services
-        (slug, name, category, tagline, description, rate_amount, rate_unit, duration_minutes,
-         payment_timing, image_url, includes, form_fields, sort_order, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        slug,
-        values.name,
-        values.category,
-        values.tagline,
-        values.description,
-        values.rate_amount,
-        values.rate_unit ?? 'session',
-        values.duration_minutes,
-        values.payment_timing,
-        values.image_url,
-        values.includes,
-        values.form_fields,
-        Math.min(sortOrder, 255),
-        values.is_active
-      ]
-    );
-    const [row] = await query('SELECT * FROM services WHERE id = ?', [result.insertId]);
-    return res.status(201).json({ service: adminServiceFromRow(row) });
-  } catch (error) {
-    return next(error);
-  }
-});
-
-adminRouter.put('/services/:id', async (req, res, next) => {
+adminRouter.put('/services/:id', json({ limit: '8mb' }), async (req, res, next) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(404).json({ error: 'Service not found' });
 
@@ -115,30 +65,41 @@ adminRouter.put('/services/:id', async (req, res, next) => {
   const { errors, values } = validateService(body);
 
   try {
+    const input = body.driverBookingSettings?.vehicleOptions;
+    const proposed = input === undefined ? null : await prepareVehicleOptions(input, errors);
     const outcome = await inTransaction(async (db) => {
-      const [[current]] = await db.execute('SELECT * FROM services WHERE id = ? FOR UPDATE', [id]);
+      const [[current]] = await db.execute(
+        'SELECT * FROM services WHERE id = ? AND slug = ? FOR UPDATE',
+        [id, DRIVER_ASSIST_SLUG]
+      );
       if (!current) return { status: 404, error: 'Service not found' };
 
-      const driverAssist = current.slug === DRIVER_ASSIST_SLUG;
       let changedSettings = null;
-      if (driverAssist) {
-        if (body.driverServiceRevision !== current.driver_service_revision) return driverServiceConflict;
-        const requirePricing = driverBookingEnabled();
-        if (requirePricing && !validDriverHourlyRate({ ...values, rate_unit: values.rate_unit ?? current.rate_unit })) {
-          errors.rateAmount = 'Driver Assist needs a positive hourly rate and valid minimum hours.';
+      let termsChanged = false;
+      let vehicleSave;
+      if (body.driverServiceRevision !== current.driver_service_revision) return driverServiceConflict;
+      const requirePricing = driverBookingEnabled();
+      if (!validDriverHourlyRate({ ...values, rate_unit: values.rate_unit ?? current.rate_unit })) {
+        errors.rateAmount = 'Driver Assist needs a positive hourly rate and valid minimum hours.';
+      }
+      if (body.driverBookingSettings !== undefined) {
+        if (body.driverBookingSettings?.revision !== current.driver_booking_revision) return driverServiceConflict;
+        const normalized = validateDriverBookingSettings(body.driverBookingSettings, { requirePricing });
+        Object.assign(errors, normalized.errors);
+        const previous = validateDriverBookingSettings(driverBookingSettingsFromRow(current, true)).settings;
+        const stored = typeof current.driver_booking_settings === 'string'
+          ? JSON.parse(current.driver_booking_settings) : current.driver_booking_settings;
+        termsChanged = JSON.stringify(normalized.settings) !== JSON.stringify(previous);
+        if (proposed && !Object.keys(errors).length) {
+          vehicleSave = planVehicleSave(vehicleOptionsFromRow(current), proposed, errors);
+          termsChanged ||= vehicleSave.termsChanged;
         }
-        if (body.driverBookingSettings !== undefined) {
-          if (body.driverBookingSettings?.revision !== current.driver_booking_revision) return driverServiceConflict;
-          const normalized = validateDriverBookingSettings(body.driverBookingSettings, { requirePricing });
-          Object.assign(errors, normalized.errors);
-          const previous = validateDriverBookingSettings(driverBookingSettingsFromRow(current, true)).settings;
-          const serialized = JSON.stringify(normalized.settings);
-          if (serialized !== JSON.stringify(previous)) changedSettings = serialized;
-        } else if (requirePricing) {
-          Object.assign(errors, validateDriverBookingSettings(driverBookingSettingsFromRow(current, true), { requirePricing }).errors);
-        }
-      } else if (body.driverBookingSettings !== undefined) {
-        unsupportedDriverSettings(errors);
+        if (termsChanged || vehicleSave) changedSettings = JSON.stringify({
+          ...normalized.settings,
+          vehicleOptions: vehicleSave?.options ?? stored?.vehicleOptions
+        });
+      } else if (requirePricing) {
+        Object.assign(errors, validateDriverBookingSettings(driverBookingSettingsFromRow(current, true), { requirePricing }).errors);
       }
       if (Object.keys(errors).length) return { status: 400, error: 'Validation failed', details: errors };
 
@@ -146,12 +107,25 @@ adminRouter.put('/services/:id', async (req, res, next) => {
         const blocked = await checkServiceRemoval(db, id);
         if (blocked) return blocked;
       }
+      const storedFields = typeof current.form_fields === 'string' ? JSON.parse(current.form_fields) : current.form_fields;
+      const fields = JSON.parse(values.form_fields).filter(({ key }) => key !== 'transmission');
+      const fallback = storedFields?.find(({ key }) => key === 'transmission');
+      if (fallback) fields.splice(storedFields.indexOf(fallback), 0, fallback);
+
+      if (vehicleSave) {
+        for (const [imageId, bytes] of vehicleSave.images) {
+          await db.execute('INSERT INTO driver_vehicle_images (id, service_id, contents) VALUES (?, ?, ?)', [imageId, id, bytes]);
+        }
+        for (const imageId of vehicleSave.removed) {
+          await db.execute('DELETE FROM driver_vehicle_images WHERE service_id = ? AND id = ?', [id, imageId]);
+        }
+      }
       await db.execute(
         `UPDATE services SET
          name = ?, category = ?, tagline = ?, description = ?, rate_amount = ?, rate_unit = COALESCE(?, rate_unit),
          duration_minutes = ?, payment_timing = ?, image_url = ?, includes = ?,
          form_fields = ?, is_active = ?,
-         driver_service_revision = driver_service_revision + ?,
+         driver_service_revision = driver_service_revision + 1,
          driver_booking_revision = driver_booking_revision + ?,
          driver_booking_settings = COALESCE(?, driver_booking_settings)
          WHERE id = ?`,
@@ -166,10 +140,9 @@ adminRouter.put('/services/:id', async (req, res, next) => {
           values.payment_timing,
           values.image_url,
           values.includes,
-          values.form_fields,
+          JSON.stringify(fields),
           values.is_active,
-          Number(driverAssist),
-          Number(changedSettings !== null),
+          Number(termsChanged),
           changedSettings,
           id
         ]
@@ -187,42 +160,21 @@ adminRouter.put('/services/:id', async (req, res, next) => {
   }
 });
 
-adminRouter.delete('/services/:id', async (req, res, next) => {
-  const id = parseId(req.params.id);
-  if (!id) return res.status(404).json({ error: 'Service not found' });
-
-  try {
-    const outcome = await inTransaction(async (db) => {
-      const [[service]] = await db.execute('SELECT id FROM services WHERE id = ? FOR UPDATE', [id]);
-      if (!service) return { status: 404, error: 'Service not found' };
-      const blocked = await checkServiceRemoval(db, id);
-      if (blocked) return blocked;
-      // Past requests keep their own copy of the name, price, and answers.
-      await db.execute('DELETE FROM services WHERE id = ?', [id]);
-      return null;
-    });
-    if (outcome) return res.status(outcome.status).json({ error: outcome.error });
-    return res.json({ ok: true });
-  } catch (error) {
-    return next(error);
-  }
-});
-
 /* ---------- Requests and assignment ---------- */
 
 adminRouter.get('/requests', async (req, res, next) => {
   const status = String(req.query.status || '');
   try {
     const requests = REQUEST_STATUSES.includes(status)
-      ? await loadRequests('r.status = ?', [status], { history: true, limit: null })
-      : await loadRequests('', [], { history: true, limit: null });
+      ? await loadRequests('r.status = ?', [status], { history: true, limit: null, payments: true, dispatch: true })
+      : await loadRequests('', [], { history: true, limit: null, payments: true, dispatch: true });
     res.json({ requests });
   } catch (error) {
     next(error);
   }
 });
 
-const ASSIGNMENT_REQUEST = `SELECT r.id, r.status, r.service_id, r.area_id, r.assigned_employee_id
+const ASSIGNMENT_REQUEST = `SELECT r.id, r.status, r.service_id, r.area_id, r.assigned_employee_id, r.payment_method, r.payment_status
                             FROM service_requests r WHERE r.id = ?`;
 const LATEST_ASSIGNMENT = `SELECT id, employee_id, status FROM request_assignments
                            WHERE request_id = ? ORDER BY id DESC LIMIT 1`;
@@ -240,7 +192,7 @@ adminRouter.get('/requests/:id/eligible-employees', async (req, res, next) => {
       if (!request) return null;
       const [[latest]] = await db.execute(LATEST_ASSIGNMENT, [id]);
       const assignmentId = latest?.id ?? null;
-      if (!ASSIGNABLE_STATUSES.includes(request.status) || !request.service_id) return { rows: [], assignmentId };
+      if (!ASSIGNABLE_STATUSES.includes(request.status) || !request.service_id || !dispatchAllowed(request)) return { rows: [], assignmentId };
 
       const [rows] = await db.execute(
         `${EMPLOYEE_SELECT} AND u.is_active = 1 AND u.id <> ? AND EXISTS (
@@ -274,6 +226,7 @@ adminRouter.post('/requests/:id/assign', async (req, res, next) => {
     const outcome = await inTransaction(async (db) => {
       const [[request]] = await db.execute(`${ASSIGNMENT_REQUEST} FOR UPDATE`, [id]);
       if (!request) return { status: 404, error: 'Request not found' };
+      if (!dispatchAllowed(request)) return { status: 409, error: 'Verify the online payment before assigning this booking.' };
       if (!ASSIGNABLE_STATUSES.includes(request.status)) {
         return { status: 409, error: 'Only requests awaiting assignment or a response can be assigned.' };
       }
@@ -321,7 +274,7 @@ adminRouter.post('/requests/:id/assign', async (req, res, next) => {
     });
     if (outcome) return res.status(outcome.status).json({ error: outcome.error });
 
-    return res.json({ request: await loadRequest(id, { history: true }) });
+    return res.json({ request: await loadRequest(id, { history: true, payments: true, dispatch: true }) });
   } catch (error) {
     return next(error);
   }
@@ -337,10 +290,13 @@ adminRouter.patch('/requests/:id', async (req, res, next) => {
 
   try {
     const outcome = await inTransaction(async (db) => {
-      const [[request]] = await db.execute('SELECT status FROM service_requests WHERE id = ? FOR UPDATE', [id]);
+      const [[request]] = await db.execute('SELECT * FROM service_requests WHERE id = ? FOR UPDATE', [id]);
       if (!request) return { status: 404, error: 'Request not found' };
       if (['completed', 'cancelled'].includes(request.status) && status !== request.status) {
         return { status: 409, error: `This request is already ${request.status}.` };
+      }
+      if (status === 'completed' && !dispatchAllowed(request)) {
+        return { status: 409, error: 'Verify the online payment before completing this booking.' };
       }
       // Closing the request withdraws open offers, while completed jobs retain their acceptance history.
       await db.execute(
@@ -353,13 +309,15 @@ adminRouter.patch('/requests/:id', async (req, res, next) => {
           "UPDATE service_requests SET status = 'new', assigned_employee_id = NULL WHERE id = ?",
           [id]
         );
+      } else if (status === 'cancelled') {
+        await cancelPayment(db, request, req.user.id);
       } else {
         await db.execute('UPDATE service_requests SET status = ? WHERE id = ?', [status, id]);
       }
       return null;
     });
     if (outcome) return res.status(outcome.status).json({ error: outcome.error });
-    return res.json({ request: await loadRequest(id, { history: true }) });
+    return res.json({ request: await loadRequest(id, { history: true, payments: true, dispatch: true }) });
   } catch (error) {
     return next(error);
   }

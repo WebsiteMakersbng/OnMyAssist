@@ -1,17 +1,20 @@
 import { Router } from 'express';
 import { requireRole } from '../middleware.js';
 import { query } from '../db.js';
+import { requestReference } from '../requests.js';
 
 export const payoutsRouter = Router();
 payoutsRouter.use(requireRole('admin'));
 
 payoutsRouter.get('/', async (req, res) => {
   const payouts = await query(`SELECT r.id, r.service_name AS serviceName, u.display_name AS employeeName,
+    c.display_name AS customerName,
     r.price_amount AS bookingTotal, p.amount, p.paid_at AS paidAt
     FROM service_requests r JOIN users u ON u.id = r.assigned_employee_id
+    JOIN users c ON c.id = r.customer_id
     LEFT JOIN employee_payouts p ON p.request_id = r.id
     WHERE r.status = 'completed' ORDER BY p.request_id IS NULL DESC, r.id DESC`);
-  res.json({ payouts });
+  res.json({ payouts: payouts.map((job) => ({ ...job, reference: requestReference(job.id) })) });
 });
 
 payoutsRouter.post('/:id', async (req, res, next) => {

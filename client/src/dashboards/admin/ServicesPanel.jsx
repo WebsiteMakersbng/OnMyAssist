@@ -1,3 +1,4 @@
+import VehicleOptionsEditor from './VehicleOptionsEditor.jsx';
 import { useCallback, useEffect, useState } from 'react';
 import { FIELD_TYPES, api, formatDuration, formatQuantity, formatRate } from '../../api.js';
 import DriverBookingEditor, { bookingSettingsPayload } from './DriverBookingEditor.jsx';
@@ -16,29 +17,6 @@ const IMAGES = [
 let draftId = 0;
 const nextDraftId = () => `f${++draftId}`;
 
-function blankService() {
-  return {
-    id: null,
-    name: '',
-    category: '',
-    tagline: '',
-    description: '',
-    rateAmount: '',
-    rateUnit: 'hour',
-    minimumUnits: 1,
-    hours: 1,
-    minutes: 0,
-    paymentTiming: 'Pay at booking',
-    imageUrl: IMAGES[2].url,
-    includesText: '',
-    isActive: true,
-    fields: [
-      { draftId: nextDraftId(), label: 'Contact phone', type: 'phone', required: true, optionsText: '' },
-      { draftId: nextDraftId(), label: 'Your location', type: 'location', required: true, optionsText: '' }
-    ]
-  };
-}
-
 function toDraft(service) {
   return {
     id: service.id,
@@ -47,7 +25,7 @@ function toDraft(service) {
     tagline: service.tagline,
     description: service.description,
     rateAmount: String(service.rateAmount),
-    rateUnit: service.rateUnit,
+    rateUnit: service.driverBookingSettings ? 'hour' : service.rateUnit,
     minimumUnits: service.bookingQuantity?.min ?? 1,
     hours: Math.floor(service.durationMinutes / 60),
     minutes: service.durationMinutes % 60,
@@ -193,12 +171,15 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel,
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const [baseline, setBaseline] = useState(initial);
+  const [previousEdit, setPreviousEdit] = useState(null);
 
   const set = (key) => (event) => {
     const value = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
     setDraft((current) => ({ ...current, [key]: value }));
   };
   const invalid = (key) => (errors[key] ? 'true' : 'false');
+  const driverAssist = Boolean(draft.driverBookingSettings);
   const fixed = draft.rateUnit === 'session';
 
   // Report every change, so the form survives a visit to another dashboard page.
@@ -211,9 +192,7 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel,
     setErrors({});
     try {
       const payload = toPayload(draft);
-      const result = draft.id
-        ? await api(`/admin/services/${draft.id}`, { method: 'PUT', token, body: JSON.stringify(payload) })
-        : await api('/admin/services', { method: 'POST', token, body: JSON.stringify(payload) });
+      const result = await api(`/admin/services/${draft.id}`, { method: 'PUT', token, body: JSON.stringify(payload) });
       onSaved(result.service);
     } catch (saveError) {
       setErrors(saveError.details || {});
@@ -227,6 +206,8 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel,
     setSaving(true);
     try {
       const saved = await onReload(draft.id);
+      setPreviousEdit({ draft, baseline });
+      setBaseline(saved);
       setDraft(saved);
       setError('');
       setErrors({});
@@ -238,9 +219,30 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel,
     }
   }
 
+  function reapplyEdit() {
+    const { draft: edited, baseline: original } = previousEdit;
+    const changed = (before, after) => JSON.stringify(before) !== JSON.stringify(after);
+    const patch = Object.fromEntries(Object.entries(edited).filter(([key, value]) =>
+      !['driverBookingSettings', 'driverServiceRevision'].includes(key) && changed(original[key], value)));
+    const settings = { ...draft.driverBookingSettings };
+    for (const [key, value] of Object.entries(edited.driverBookingSettings)) {
+      if (key !== 'revision' && key !== 'vehicleOptions' && changed(original.driverBookingSettings[key], value)) settings[key] = value;
+    }
+    const vehicleOptions = { ...settings.vehicleOptions };
+    for (const [group, choices] of Object.entries(edited.driverBookingSettings.vehicleOptions)) {
+      if (!changed(original.driverBookingSettings.vehicleOptions[group], choices)) continue;
+      const saved = new Map(vehicleOptions[group].map((choice) => [choice.id, choice]));
+      vehicleOptions[group] = choices.map((choice) => ({
+        ...choice, imageUrl: saved.get(choice.id)?.imageUrl ?? null
+      }));
+    }
+    setDraft({ ...draft, ...patch, driverBookingSettings: { ...settings, vehicleOptions } });
+    setPreviousEdit(null);
+  }
+
   return (
-    <form className="editor" onSubmit={handleSubmit} noValidate>
-      <h3>{draft.id ? `Edit ${initial.name}` : 'New service'}</h3>
+    <form className="editor service-editor" onSubmit={handleSubmit} noValidate>
+      <h3>Edit {initial.name}</h3>
       {error && (
         <p className="alert" role="alert">
           {error}
@@ -248,9 +250,18 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel,
       )}
       {conflict && (
         <div className="field">
-          <p className="muted">Reloading replaces the values in this form with the latest saved service.</p>
+          <p className="muted">Reload to see the latest saved service. Your previous draft and crops will still be available.</p>
           <button type="button" className="btn btn--ghost btn--small" onClick={reloadSaved} disabled={saving}>
             Reload saved service
+          </button>
+        </div>
+      )}
+
+      {previousEdit && !conflict && (
+        <div className="field">
+          <p className="muted">Review the saved values before restoring your edits. Restoring an edited list replaces that list in this form.</p>
+          <button type="button" className="btn btn--ghost btn--small" onClick={reapplyEdit} disabled={saving}>
+            Restore my edits
           </button>
         </div>
       )}
@@ -284,11 +295,11 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel,
 
       <div className="form__row form__row--3">
         <div className="field" data-invalid={invalid('rateAmount')}>
-          <label htmlFor="svc-price">Rate (₹)</label>
+          <label htmlFor="svc-price">{driverAssist ? 'Hourly rate (₹)' : 'Rate (₹)'}</label>
           <input id="svc-price" type="number" min="0" step="1" inputMode="numeric" value={draft.rateAmount} onChange={set('rateAmount')} required />
           {errors.rateAmount && <p className="field__error">{errors.rateAmount}</p>}
         </div>
-        <div className="field" data-invalid={invalid('rateUnit')}>
+        {!driverAssist && <div className="field" data-invalid={invalid('rateUnit')}>
           <label htmlFor="svc-rate-unit">Pricing unit</label>
           <select id="svc-rate-unit" value={draft.rateUnit} onChange={set('rateUnit')}>
             <option value="hour">Per hour</option>
@@ -296,7 +307,7 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel,
             {initial.rateUnit === 'session' && <option value="session">Per session</option>}
           </select>
           {errors.rateUnit && <p className="field__error">{errors.rateUnit}</p>}
-        </div>
+        </div>}
         {!fixed && (
           <div className="field" data-invalid={invalid('durationMinutes')}>
             <label htmlFor="svc-minimum">Minimum {draft.rateUnit}s</label>
@@ -359,24 +370,31 @@ function ServiceEditor({ initial, savedDraft, onDraft, token, onSaved, onCancel,
         />
       )}
 
+      {draft.driverBookingSettings?.vehicleOptions && (
+        <VehicleOptionsEditor options={draft.driverBookingSettings.vehicleOptions} errors={errors} token={token}
+          onChange={(vehicleOptions) => setDraft((current) => ({
+            ...current, driverBookingSettings: { ...current.driverBookingSettings, vehicleOptions }
+          }))} />
+      )}
+
       <label className="check" style={{ marginTop: 'var(--s-6)' }}>
         <input type="checkbox" checked={draft.isActive} onChange={set('isActive')} />
-        Visible to customers
+        Active
       </label>
 
       <div className="form__submit">
         <button type="submit" className="btn" disabled={saving}>
-          {saving ? 'Saving…' : draft.id ? 'Save changes' : 'Create service'}
+          {saving ? 'Saving…' : 'Save changes'}
         </button>
         <button type="button" className="btn btn--ghost" onClick={onCancel} disabled={saving}>
-          Cancel
+          Back to catalog
         </button>
       </div>
     </form>
   );
 }
 
-// Manage the services customers can book. `editing` and `draftRef` live in the parent so an
+// Manage existing services. `editing` and `draftRef` live in the parent so an
 // unsaved form is still there after switching dashboard pages.
 export default function ServicesPanel({ token, editing, setEditing, draftRef }) {
   const [services, setServices] = useState(null);
@@ -402,22 +420,8 @@ export default function ServicesPanel({ token, editing, setEditing, draftRef }) 
     setEditing(next);
   }
 
-  async function remove(service) {
-    if (!window.confirm(`Delete "${service.name}"? Customers will no longer see it. Past requests are kept.`)) return;
-    try {
-      await api(`/admin/services/${service.id}`, { method: 'DELETE', token });
-      setServices((current) => current.filter((item) => item.id !== service.id));
-    } catch (deleteError) {
-      setError(deleteError.message);
-    }
-  }
-
   function handleSaved(saved) {
-    setServices((current) => {
-      const list = current || [];
-      const exists = list.some((item) => item.id === saved.id);
-      return exists ? list.map((item) => (item.id === saved.id ? saved : item)) : [...list, saved];
-    });
+    setServices((current) => current.map((item) => (item.id === saved.id ? saved : item)));
     open(null);
   }
 
@@ -433,18 +437,13 @@ export default function ServicesPanel({ token, editing, setEditing, draftRef }) 
     <section className="dash-section">
       <div className="dash-section__head">
         <h2>Service catalog</h2>
-        {!editing && (
-          <button type="button" className="btn btn--small" onClick={() => open(blankService())}>
-            New service
-          </button>
-        )}
       </div>
 
       {error && <p className="alert" role="alert">{error}</p>}
 
       {editing && (
         <ServiceEditor
-          key={editing.id ?? 'new'}
+          key={editing.id}
           initial={editing}
           savedDraft={draftRef.current}
           onDraft={keepDraft}
@@ -457,7 +456,7 @@ export default function ServicesPanel({ token, editing, setEditing, draftRef }) 
 
       {!services && !error && <p className="loading-note">Loading services…</p>}
 
-      {services && !editing && (
+      {services?.length > 0 && !editing && (
         <ul className="svc-list">
           {services.map((service) => (
             <li key={service.id} className="svc-row">
@@ -474,15 +473,12 @@ export default function ServicesPanel({ token, editing, setEditing, draftRef }) 
                 <button type="button" className="btn btn--ghost btn--small" onClick={() => open(toDraft(service))}>
                   Edit
                 </button>
-                <button type="button" className="btn btn--ghost btn--small btn--danger" onClick={() => remove(service)}>
-                  Delete
-                </button>
               </div>
             </li>
           ))}
-          {services.length === 0 && <p className="muted">No services yet. Add the first one.</p>}
         </ul>
       )}
+      {services?.length === 0 && !editing && <p className="muted">No services in the catalog.</p>}
     </section>
   );
 }

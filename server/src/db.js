@@ -9,6 +9,7 @@ export const pool = mysql.createPool({
   database: config.db.database,
   waitForConnections: true,
   connectionLimit: config.db.poolSize,
+  dateStrings: ['DATETIME'],
   namedPlaceholders: true
 });
 

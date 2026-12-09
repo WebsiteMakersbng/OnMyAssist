@@ -187,6 +187,12 @@ function tripPayload(service, {
     areaId,
     quantity: 2,
     answers: answers ?? { transmission: 'Manual', contact_phone: '9000012345' },
+    vehicle: {
+      revision: service.driverVehicleOptions.revision,
+      carTypeId: 'hatchback',
+      transmissionId: 'manual',
+      reviewedRateAmount: service.rateAmount
+    },
     driverBooking: {
       revision: revision ?? settings.revision,
       choices: { timing, tripType, rider, tripArea, driverPreference: settings.driverPreference.defaultId },
@@ -440,7 +446,7 @@ describe('Driver Assist trip choices and rider details (spec 0002)', () => {
     const reviewed = await preflight(payload);
     const saved = (await submitBooking({ ...payload, ...reviewed }, 201)).request;
     assert.deepEqual(saved.driverBookingSnapshot.trip.riderContact, { name: 'Test customer', phone: '9000012345' });
-    assert.deepEqual(saved.answers.map(({ key }) => key).sort(), ['contact_phone', 'transmission']);
+    assert.deepEqual(saved.answers.map(({ key }) => key).sort(), ['contact_phone']);
   });
 
   it('AC-3: an added rider is validated with field errors and trimmed when saved', async () => {
@@ -463,21 +469,21 @@ describe('Driver Assist trip choices and rider details (spec 0002)', () => {
     }
 
     const payload = tripPayload(await publicDriver(), {
-      rider: 'add_contact', riderContact: { name: '  Rider Ravi  ', phone: '98765 43210' }
+      rider: 'add_contact', riderContact: { name: '  Rider Ravi  ', phone: '98765 43210', city: '  Hyderabad  ' }
     });
     const reviewed = await preflight(payload);
-    assert.deepEqual(Object.keys(reviewed), ['ok', 'quote', 'ratePerKmPaise'],
+    assert.deepEqual(Object.keys(reviewed), ['ok', 'quote', 'ratePerKmPaise', 'driverVehicleOptions'],
       'the public check returns no contact data');
     const saved = (await submitBooking({ ...payload, ...reviewed }, 201)).request;
-    assert.deepEqual(saved.driverBookingSnapshot.trip.riderContact, { name: 'Rider Ravi', phone: '98765 43210' });
+    assert.deepEqual(saved.driverBookingSnapshot.trip.riderContact, { name: 'Rider Ravi', phone: '98765 43210', city: 'Hyderabad' });
   });
 
   it('AC-3: only the active accepted driver reads the rider contact across the assignment lifecycle', async () => {
     const payload = tripPayload(await publicDriver(), {
-      rider: 'add_contact', riderContact: { name: '  Rider Ravi  ', phone: '98765 43210' }
+      rider: 'add_contact', riderContact: { name: '  Rider Ravi  ', phone: '98765 43210', city: '  Hyderabad  ' }
     });
     const saved = (await submitBooking({ ...payload, ...(await preflight(payload)) }, 201)).request;
-    const rider = { name: 'Rider Ravi', phone: '98765 43210' };
+    const rider = { name: 'Rider Ravi', phone: '98765 43210', city: 'Hyderabad' };
 
     const seesContact = (request) => assert.deepEqual(request.driverBookingSnapshot.trip.riderContact, rider);
     const contactHidden = (request) => {
@@ -538,7 +544,7 @@ describe('Driver Assist trip choices and rider details (spec 0002)', () => {
     await setRates(BASE_RATES);
     const payload = tripPayload(await publicDriver());
     const reviewed = await preflight(payload);
-    assert.deepEqual(Object.keys(reviewed), ['ok', 'quote', 'ratePerKmPaise']);
+    assert.deepEqual(Object.keys(reviewed), ['ok', 'quote', 'ratePerKmPaise', 'driverVehicleOptions']);
     assert.equal(reviewed.ratePerKmPaise, BASE_RATES.in_city);
     assert.deepEqual(reviewed.quote, {
       rateUnit: 'hour', rateAmount: HOURLY_RATE, quantity: 2,

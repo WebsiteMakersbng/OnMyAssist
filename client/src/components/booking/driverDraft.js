@@ -17,12 +17,22 @@ export function syncDriverDraft(saved, answers, settings, homeDate) {
   const trip = { ...data.trip };
   const waiting = new Set(pending);
   let pin = data.pin;
+  waiting.delete('rider');
 
   for (const group of Object.keys(DRIVER_BOOKING_GROUP_LABELS)) {
     const options = settings[group].choices;
     if (!previous) {
       choices[group] = settings[group].defaultId;
       continue;
+    }
+    // Details owns the rider choice; a settings refresh must not reset it.
+    if (group === 'rider') continue;
+    if (group === 'driverPreference') {
+      if (options.length === 1 && choices[group] !== options[0].id) {
+        choices[group] = options[0].id;
+        waiting.delete(group);
+      }
+      if (choices[group] === 'favorite') waiting.add(group);
     }
     const id = choices[group];
     const option = options.find((choice) => choice.id === id);
@@ -86,17 +96,24 @@ export function tripPayload(driver) {
   };
 }
 
+// The rider chosen on Details is the only source of the rider copy. A saved
+// contact ID is never sent; only the copied name, phone, and city travel.
+export function riderPayload(driver) {
+  const { choices, trip } = driver;
+  return choices.rider === 'add_contact' && trip.riderContact ? trip.riderContact : undefined;
+}
+
 export function selectedCategory(driver) {
   return driver?.settings.tripArea.choices.find(({ id }) => id === driver.choices.tripArea);
 }
 
-export function reviewTerms(quote, category, ratePerKmPaise = category?.ratePerKmPaise) {
-  return { quote, ratePerKmPaise, description: category?.description };
+export function reviewTerms(quote, category, ratePerKmPaise = category?.ratePerKmPaise, checkoutTerms) {
+  return { quote, ratePerKmPaise, description: category?.description, ...(checkoutTerms && { checkoutTerms }) };
 }
 
 export function changedTerms(before, after) {
   if (!before || !after) return false;
-  return before.ratePerKmPaise !== after.ratePerKmPaise || before.description !== after.description ||
+  return before.checkoutTerms !== after.checkoutTerms || before.ratePerKmPaise !== after.ratePerKmPaise || before.description !== after.description ||
     Boolean(before.quote) !== Boolean(after.quote) ||
     Object.entries(before.quote ?? {}).some(([key, value]) => value !== after.quote?.[key]);
 }

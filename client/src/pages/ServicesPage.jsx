@@ -7,7 +7,7 @@ import { ArrowRight, Calendar, Check, Pin, Shield } from '../components/Icons.js
 import './public-pages.css';
 
 const STEPS = [
-  ['Choose a service', 'See the rate, booking length, and what’s included before sending a request.'],
+  ['Check the rate', 'See the booking length and what’s included before sending a request.'],
   ['Share your plans', 'Tell us where and when you need help, then review and send your request.'],
   ['Get confirmation', 'A coordinator checks the details. You can follow the request in your dashboard.']
 ];
@@ -72,15 +72,14 @@ export default function ServicesPage() {
         <div className="shell">
           <header className="catalog-hero">
             <div className="catalog-hero__copy">
-              <p className="catalog-hero__badge"><Pin size={15} /> Services across Hyderabad</p>
-              <h1>Reliable help, wherever your day takes you.</h1>
-              <p className="catalog-hero__description">From a driver for your own car to help around the house, see what’s included and send a booking request in a few steps.</p>
+              <p className="catalog-hero__badge"><Pin size={15} /> Serving Hyderabad</p>
+              <h1>A vetted driver for your own car.</h1>
+              <p className="catalog-hero__description">See what Driver Assist includes, then send a booking request in a few steps.</p>
               {services.length > 0 && (
                 <form className="catalog-booking" aria-label="Start a booking" onSubmit={startBooking}>
                   <label>
                     Service
-                    <select name="service" required defaultValue="">
-                      <option value="" disabled>Choose a service</option>
+                    <select name="service" defaultValue={services[0].slug}>
                       {services.map((service) => <option key={service.slug} value={service.slug}>{service.name}</option>)}
                     </select>
                   </label>
@@ -94,7 +93,7 @@ export default function ServicesPage() {
                   <button className="btn" type="submit">Start booking <ArrowRight /></button>
                 </form>
               )}
-              <a className="catalog-hero__browse" href="#browse-services">Browse services <ArrowRight size={15} /></a>
+              <a className="catalog-hero__browse" href="#browse-services">See what’s included <ArrowRight size={15} /></a>
             </div>
 
             <div className="catalog-hero__media">
@@ -108,8 +107,8 @@ export default function ServicesPage() {
 
           <section className="catalog-browse" id="browse-services" aria-labelledby="catalog-title">
             <div className="catalog-heading">
-              <h2 id="catalog-title">Browse services</h2>
-              <p>Compare rates and see what each booking covers.</p>
+              <h2 id="catalog-title">Driver Assist details</h2>
+              <p>See the rate and what your booking covers.</p>
             </div>
             {state === 'loading' && <p className="loading-note" role="status">Loading services…</p>}
             {state === 'error' && (

@@ -12,8 +12,7 @@ export default function Footer() {
           <div>
             <Wordmark />
             <p className="footer__blurb">
-              Drivers, protection officers, home help, car and bike rental and car wash in
-              Hyderabad, with a coordinator behind every booking.
+              Vetted drivers for your own car in Hyderabad, with a coordinator behind every booking.
             </p>
           </div>
 
@@ -26,7 +25,7 @@ export default function Footer() {
                 </li>
               ))}
               {services.length === 0 && (
-                <li><Link to="/services">All services</Link></li>
+                <li><Link to="/services">Driver Assist</Link></li>
               )}
             </ul>
           </div>

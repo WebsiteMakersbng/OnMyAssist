@@ -2,7 +2,7 @@ export const DRIVER_ASSIST_SLUG = 'driver-assist';
 export const driverBookingEnabled = () => process.env.DRIVER_ASSIST_STRUCTURED_BOOKING === 'true';
 
 export function validDriverHourlyRate({ rate_unit, rate_amount, duration_minutes }) {
-  return rate_unit === 'hour' && Number.isInteger(rate_amount) && rate_amount > 0 &&
+  return rate_unit === 'hour' && Number.isInteger(rate_amount) && rate_amount > 0 && rate_amount <= 10_000_000 &&
     Number.isInteger(duration_minutes / 60) && duration_minutes >= 60 && duration_minutes <= 65535 &&
     rate_amount * (duration_minutes / 60) <= 4294967295;
 }
@@ -45,9 +45,37 @@ function storedSettings(row) {
   return (typeof raw === 'string' ? JSON.parse(raw) : raw) ?? defaults;
 }
 
+export const vehicleGroups = ['carTypes', 'transmissions'];
+
+const vehicleDefaults = {
+  carTypes: [['hatchback', 'Hatchback'], ['sedan', 'Sedan'], ['suv', 'SUV']],
+  transmissions: [['manual', 'Manual'], ['automatic', 'Automatic']]
+};
+
+export function vehicleOptionsFromRow(row) {
+  const { vehicleOptions } = storedSettings(row);
+  return vehicleOptions ?? Object.fromEntries(vehicleGroups.map((group) => [
+    group, vehicleDefaults[group].map(([id, label]) => ({ id, label, visible: true, imageId: null }))
+  ]));
+}
+
+export function serializeVehicleOptions(row, admin = false) {
+  const options = vehicleOptionsFromRow(row);
+  const prefix = admin ? '/api/admin/services' : '/api/services';
+  return {
+    ...(!admin && { revision: row.driver_booking_revision }),
+    ...Object.fromEntries(vehicleGroups.map((group) => [group, options[group]
+      .filter(({ visible }) => admin || visible)
+      .map(({ id, label, visible, imageId }) => ({
+        id, label, ...(admin && { visible }),
+        imageUrl: imageId ? `${prefix}/${row.id}/vehicle-images/${imageId}` : null
+      }))]))
+  };
+}
+
 export function driverBookingMode(row) {
-  if (!driverBookingEnabled()) return 'legacy';
   if (!validDriverHourlyRate(row)) return 'unavailable';
+  if (!driverBookingEnabled()) return 'legacy';
   try {
     const { errors } = validateDriverBookingSettings(storedSettings(row), { requirePricing: true });
     return Object.keys(errors).length ? 'unavailable' : 'structured';
@@ -59,7 +87,7 @@ export function driverBookingMode(row) {
 export function driverBookingSettingsFromRow(row, admin = false) {
   const settings = storedSettings(row);
   const revision = row.driver_booking_revision;
-  if (admin) return { ...settings, revision };
+  if (admin) return { ...settings, revision, vehicleOptions: serializeVehicleOptions(row, true) };
 
   return {
     ...Object.fromEntries(groups.map((group) => [group, {
@@ -76,7 +104,7 @@ export function driverBookingSettingsFromRow(row, admin = false) {
 }
 
 // Fold each character independently so casing does not depend on its neighbors.
-function foldLabel(label) {
+export function foldLabel(label) {
   return Array.from(label, (character) => (
     character === 'ı' ? character : character.toLowerCase().toUpperCase()
   )).join('');

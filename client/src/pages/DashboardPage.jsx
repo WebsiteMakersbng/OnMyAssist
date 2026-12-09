@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
-import { Navigate, useParams } from 'react-router-dom';
+import { Navigate, useLocation, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import AdminDashboard from '../dashboards/AdminDashboard.jsx';
 import { ADMIN_SECTIONS } from '../dashboards/admin/sections.js';
+import { CUSTOMER_SECTIONS } from '../dashboards/customer/customerUtils.js';
 import CustomerDashboard from '../dashboards/CustomerDashboard.jsx';
 import EmployeeDashboard from '../dashboards/EmployeeDashboard.jsx';
 
@@ -11,6 +12,7 @@ const ROLES = ['customer', 'employee', 'admin'];
 
 export default function DashboardPage() {
   const { role, section } = useParams();
+  const { search, hash } = useLocation();
   const { token, user, signOut } = useAuth();
   const activeRole = ROLES.includes(role) ? role : null;
   const staleSession = Boolean(user && !ROLES.includes(user.role));
@@ -18,6 +20,10 @@ export default function DashboardPage() {
   useEffect(() => {
     if (staleSession) signOut();
   }, [staleSession, signOut]);
+
+  if (role === 'driver') {
+    return <Navigate to={{ pathname: '/dashboard/employee', search, hash }} replace />;
+  }
 
   if (!token || !user) {
     return <Navigate to={`/login?role=${activeRole || 'customer'}`} replace />;
@@ -31,8 +37,10 @@ export default function DashboardPage() {
     return <Navigate to={`/dashboard/${user.role}`} replace />;
   }
 
-  // Only the admin dashboard has sub pages.
-  if (section && !(activeRole === 'admin' && ADMIN_SECTIONS.includes(section))) {
+  if (section && !(
+    (activeRole === 'admin' && ADMIN_SECTIONS.includes(section)) ||
+    (activeRole === 'customer' && CUSTOMER_SECTIONS.includes(section))
+  )) {
     return <Navigate to={`/dashboard/${activeRole}`} replace />;
   }
 
@@ -46,6 +54,9 @@ export default function DashboardPage() {
     return <AdminDashboard token={token} section={section} user={user} onSignOut={handleSignOut} />;
   }
 
-  const Dashboard = activeRole === 'customer' ? CustomerDashboard : EmployeeDashboard;
-  return <Dashboard token={token} user={user} onSignOut={handleSignOut} />;
+  if (activeRole === 'customer') {
+    return <CustomerDashboard token={token} section={section || ''} user={user} onSignOut={handleSignOut} />;
+  }
+
+  return <EmployeeDashboard token={token} user={user} onSignOut={handleSignOut} />;
 }

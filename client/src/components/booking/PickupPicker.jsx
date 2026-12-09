@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../../api.js';
 import { normalizePin } from './driverDraft.js';
 import PickupCredit from './PickupCredit.jsx';
@@ -52,7 +52,7 @@ function useLookup(operation, payload) {
   return payload && (response?.payload === payload ? response : { loading: true });
 }
 
-export default function PickupPicker({ mode, serviceId, areaId, address, pin, onClose, onConfirm, id }) {
+export default function PickupPicker({ mode, serviceId, areaId, address, pin, onClose, onConfirm, id, ref }) {
   const inputId = useId();
   const searchRef = useRef(null);
   const latitudeRef = useRef(null);
@@ -133,6 +133,8 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
         : 'Your location could not be found. Search or enter coordinates.');
     }, { timeout: 10000 });
   }
+
+  useImperativeHandle(ref, () => ({ locate }));
 
   function chooseResult(result) {
     cancelLocation();
@@ -252,10 +254,9 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
           </div>
 
           <MapPanel point={mapPoint} center={mapCenter} onPoint={adjustPoint} />
-          <div className="pickup-actions">
-            <button type="button" className="btn btn--ghost" onClick={locate}>Use my current location</button>
-            {!manual && <button type="button" className="btn btn--ghost" onClick={() => setManual(true)}>Enter coordinates</button>}
-          </div>
+          {!manual && <div className="pickup-actions">
+            <button type="button" className="btn btn--ghost" onClick={() => setManual(true)}>Enter coordinates</button>
+          </div>}
           <p className="hint pickup-status" role="status">
             {locationStatus || (accuracy != null ? `Location accuracy about ${accuracy} m.` : '')}
           </p>

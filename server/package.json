@@ -8,6 +8,7 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "db:setup": "node scripts/setup.js",
+    "demo:checkout": "node scripts/checkout-demo.js",
     "test": "node --test tests/"
   },
   "dependencies": {
@@ -16,6 +17,7 @@
     "express": "^5.1.0",
     "helmet": "^8.1.0",
     "morgan": "^1.10.0",
-    "mysql2": "^3.14.0"
+    "mysql2": "^3.14.0",
+    "sharp": "^0.35.6"
   }
 }

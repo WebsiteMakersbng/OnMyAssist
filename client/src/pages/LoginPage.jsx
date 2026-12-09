@@ -79,7 +79,9 @@ export default function LoginPage() {
     try {
       const result = await api('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ role, username: form.username, password: form.password })
+        body: JSON.stringify(role === 'customer'
+          ? { role, identifier: form.username, password: form.password }
+          : { role, username: form.username, password: form.password })
       });
       signIn({ token: result.token, user: result.user });
       navigate(`/dashboard/${result.user.role}`, { replace: true });
@@ -126,7 +128,7 @@ export default function LoginPage() {
                 )}
 
                 <div className="field">
-                  <label htmlFor="username">Username</label>
+                  <label htmlFor="username">{role === 'customer' ? 'Mobile, email, or username' : 'Username'}</label>
                   <input
                     id="username"
                     name="username"

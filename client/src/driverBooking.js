@@ -13,3 +13,5 @@ export const formatDistanceRate = (paise) => `${new Intl.NumberFormat('en-IN', {
 export const formatTripDateTime = (instant) => new Date(instant).toLocaleString('en-IN', {
   timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short'
 });
+
+export const VEHICLE_LABELS = { carType: 'Car type', transmission: 'Transmission' };

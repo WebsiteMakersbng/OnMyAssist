@@ -28,6 +28,8 @@ export async function api(path, options = {}) {
     error.driverBookingSettings = data?.driverBookingSettings;
     error.quote = data?.quote;
     error.ratePerKmPaise = data?.ratePerKmPaise;
+    if (data?.paymentStatus) error.payment = data;
+    if (data?.request) error.request = data.request;
     throw error;
   }
 

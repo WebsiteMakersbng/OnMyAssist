@@ -7,6 +7,7 @@ export default function StatusBoard({ requests, params }) {
   return <nav className="dispatch-stages" aria-label="Request status filters">
     {Object.entries({ all: 'All requests', ...STATUS_LABELS }).map(([status, label]) => {
       const next = new URLSearchParams(params);
+      next.delete('ready');
       if (status === 'all') next.delete('status');
       else next.set('status', status);
       return <Link key={status} data-stage={status}

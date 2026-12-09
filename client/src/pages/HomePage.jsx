@@ -28,7 +28,7 @@ const checks = [
     icon: Search,
     tone: 'amber',
     term: 'Background',
-    detail: 'Police verification where the role needs it, plus employment history for drivers and officers.'
+    detail: 'A coordinator reviews each driver’s employment history and checks whether police verification is required.'
   },
   {
     icon: Star,
@@ -47,7 +47,7 @@ const checks = [
 const faqs = [
   {
     q: 'How does booking work?',
-    a: 'Pick a service, fill in the details and sign in to send your request. A coordinator reads it, picks the professional and confirms the rate with you. There is no bidding on your job.'
+    a: 'Start a Driver Assist booking, fill in the details and sign in to send your request. A coordinator reviews it, picks a driver and confirms the rate with you.'
   },
   {
     q: 'How do you check your professionals?',
@@ -60,10 +60,6 @@ const faqs = [
   {
     q: 'Which areas do you cover?',
     a: 'Hyderabad and its suburbs. We do not dispatch outside the city.'
-  },
-  {
-    q: 'Do you supply armed guards?',
-    a: 'No. Our protection officers are unarmed, and we do not take debt collection or recovery work.'
   },
   {
     q: 'When can I reach a coordinator?',
@@ -112,7 +108,7 @@ export default function HomePage() {
         <div className="shell">
           <div className="hero__copy">
             <h1 className="visually-hidden">OnMyAssist</h1>
-            <BookingCard services={services} />
+            <BookingCard service={services[0]} />
             <VisitChecklist className="hero__checklist" />
           </div>
         </div>
@@ -199,11 +195,11 @@ export default function HomePage() {
           <header className="section-head section-head--split">
             <div>
               <p className="eyebrow">Services</p>
-              <h2>Book what the day needs.</h2>
-              <p className="services-intro">Choose a service, see the rate up front, and book when you’re ready.</p>
+              <h2>Book a driver for your car.</h2>
+              <p className="services-intro">See the Driver Assist rate up front and book when you’re ready.</p>
             </div>
             <Link to="/services" className="btn btn--ghost services-compare">
-              Compare all services <ArrowRight />
+              Explore Driver Assist <ArrowRight />
             </Link>
           </header>
 

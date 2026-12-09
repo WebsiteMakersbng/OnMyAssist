@@ -95,6 +95,25 @@ export function IdCard({ size = 16 }) {
   );
 }
 
+export function PaymentCard({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <rect x="1.75" y="3.25" width="12.5" height="9.5" rx="2" />
+      <path d="M2 6.5h12M4.5 10h2.25" />
+    </Icon>
+  );
+}
+
+export function Cash({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <rect x="1.75" y="4" width="12.5" height="8" rx="1.5" />
+      <circle cx="8" cy="8" r="1.5" />
+      <path d="M4 8h.01M12 8h.01" />
+    </Icon>
+  );
+}
+
 export function Search({ size = 16 }) {
   return (
     <Icon size={size}>
@@ -143,6 +162,63 @@ export function Inbox({ size = 16 }) {
     <Icon size={size}>
       <path d="M2 9.25 3.9 3.6c.2-.5.65-.85 1.2-.85h5.8c.55 0 1 .35 1.2.85L14 9.25v2.5c0 .85-.65 1.5-1.5 1.5h-9c-.85 0-1.5-.65-1.5-1.5v-2.5Z" />
       <path d="M2.25 9.25H5.5L6.5 11h3l1-1.75h3.25" />
+    </Icon>
+  );
+}
+
+export function Users({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <circle cx="6" cy="5.5" r="2.25" />
+      <path d="M1.75 13.5c.4-2.5 2.15-3.75 4.25-3.75s3.85 1.25 4.25 3.75" />
+      <circle cx="11.5" cy="6" r="1.75" />
+      <path d="M11 9.75c1.75.25 3 1.45 3.25 3.75" />
+    </Icon>
+  );
+}
+
+export function Edit({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <path d="M11.2 2.45a1.55 1.55 0 0 1 2.2 2.2L5.55 12.5 2.25 13.75 3.5 10.45 11.2 2.45Z" />
+      <path d="m9.6 4.05 2.2 2.2" />
+    </Icon>
+  );
+}
+
+export function Trash({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <path d="M2.5 4.25h11M6 4.25V2.75c0-.55.45-1 1-1h2c.55 0 1 .45 1 1v1.5" />
+      <path d="M4.25 4.25 4.9 13c.05.7.6 1.25 1.3 1.25h3.6c.7 0 1.25-.55 1.3-1.25l.65-8.75" />
+      <path d="M6.75 7v4.5M9.25 7v4.5" />
+    </Icon>
+  );
+}
+
+export function Sliders({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+      <circle cx="5.5" cy="4.5" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="10.5" cy="8" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="6.5" cy="11.5" r="1.3" fill="currentColor" stroke="none" />
+    </Icon>
+  );
+}
+
+export function Plus({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <path d="M8 3v10M3 8h10" />
+    </Icon>
+  );
+}
+
+export function Close({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <path d="m3.75 3.75 8.5 8.5M12.25 3.75l-8.5 8.5" />
     </Icon>
   );
 }

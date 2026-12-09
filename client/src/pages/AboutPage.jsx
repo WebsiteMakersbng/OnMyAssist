@@ -56,7 +56,7 @@ export default function AboutPage() {
         <div className="shell">
           <div className="about-heading">
             <p className="about-kicker">Who we work with</p>
-            <h2 id="about-professionals-title">Help for work, home, and the road</h2>
+            <h2 id="about-professionals-title">Drivers for your own car</h2>
           </div>
           {services.length ? (
             <ul className="about-service-grid">
@@ -78,7 +78,7 @@ export default function AboutPage() {
           <span className="about-close__icon"><Briefcase size={26} /></span>
           <div>
             <h2 id="about-close-title">Have a particular job in mind?</h2>
-            <p>Ask about coverage, availability, and the rate. Personal protection is unarmed, and we decline debt collection and recovery work. We only ask for access to a home or vehicle when someone is present.</p>
+            <p>Ask about coverage, availability, and the rate for your trip.</p>
             <Link className="btn" to="/contact">Talk to a coordinator <ArrowRight /></Link>
           </div>
         </div>
