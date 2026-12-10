@@ -50,6 +50,8 @@ function tripRows({ choices, settings, trip, pin }, bookerName) {
   return [
     ...rows,
     { label: 'Pickup address', value: trip.pickupAddress },
+    ...(trip.pickupApartment ? [{ label: 'Apartment / home name and floor', value: trip.pickupApartment }] : []),
+    ...(trip.pickupLandmark ? [{ label: 'Landmark', value: trip.pickupLandmark }] : []),
     ...(pickup ? [{ label: 'Pickup pin', value: `${pickup.lat}, ${pickup.lng}` }] : []),
     { label: 'Map credits', value: <PickupCredit /> },
     { label: 'Destination', value: trip.destination },

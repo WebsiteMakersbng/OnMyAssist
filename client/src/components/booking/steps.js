@@ -3,7 +3,7 @@
 import { normalizeRiderPhone, structuredTripFields } from '../../../../shared/driver-trip.mjs';
 import { RIDER_SELF, resolveRider } from './riderDraft.js';
 
-const WHERE_WORDS = /address|location|destination|where/i;
+const WHERE_WORDS = /address|location|destination|where|apartment|landmark/i;
 
 function stepFor(field) {
   if (field.type === 'date' || field.type === 'time') return 'when';

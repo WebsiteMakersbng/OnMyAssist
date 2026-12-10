@@ -774,17 +774,6 @@
 
 /* ---------- Employees ---------- */
 
-.staff-services {
-  display: grid;
-  gap: var(--s-2);
-  margin-block: var(--s-3);
-}
-
-.staff-services legend {
-  margin-bottom: var(--s-2);
-  font-weight: 600;
-}
-
 .emp-list {
   border-top: 1px solid var(--line);
 }
@@ -1016,12 +1005,12 @@
 
 /* Shared dispatch status palette and queue layout. */
 [data-stage="all"] { --stage:#253951; --wash:#eff3f8 }
-[data-stage="new"] { --stage:#a42534; --wash:#fff0f1 }
-[data-stage="assigned"] { --stage:#925600; --wash:#fff5db }
-[data-stage="accepted"] { --stage:#28549a; --wash:#edf3ff }
-[data-stage="in_progress"] { --stage:#643aa0; --wash:#f4eeff }
-[data-stage="completed"] { --stage:#196342; --wash:#eaf7ed }
-[data-stage="cancelled"] { --stage:#555b65; --wash:#f1f2f4 }
+[data-stage="new"] { --stage:#a42534; --wash:#fff0f1; --stage-hi:#ffaaa5; --stage-mid:#ef4b53; --stage-lo:#d92c39 }
+[data-stage="assigned"] { --stage:#925600; --wash:#fff5db; --stage-hi:#ffd97a; --stage-mid:#f59e0b; --stage-lo:#dd7f02 }
+[data-stage="accepted"] { --stage:#28549a; --wash:#edf3ff; --stage-hi:#8fb2ff; --stage-mid:#3b6fe0; --stage-lo:#2b54c4 }
+[data-stage="in_progress"] { --stage:#643aa0; --wash:#f4eeff; --stage-hi:#b3a6ff; --stage-mid:#6a5cff; --stage-lo:#4f3fe0 }
+[data-stage="completed"] { --stage:#196342; --wash:#eaf7ed; --stage-hi:#74e8c0; --stage-mid:#0fb996; --stage-lo:#089a7c }
+[data-stage="cancelled"] { --stage:#555b65; --wash:#f1f2f4; --stage-hi:#d5dde8; --stage-mid:#9fb0c3; --stage-lo:#7e90a8 }
 .dispatch-stages { display:grid;grid-template-columns:repeat(auto-fit,minmax(102px,1fr));gap:8px;margin:14px 0 22px }
 .dispatch-stages a { border:1px solid transparent;border-top:3px solid var(--stage);border-radius:9px;padding:12px 10px;background:var(--wash);color:var(--stage);display:grid;align-content:space-between;gap:8px;text-decoration:none;font-size:.8rem;font-weight:650 }
 .dispatch-stages strong { font-size:1.6rem;line-height:1 }
@@ -1732,10 +1721,11 @@ p.dispatch-payment-note {
 }
 
 .customer-chart-skeleton__ring {
-  width: 120px;
-  height: 120px;
+  width: 150px;
+  height: 150px;
   border-radius: 50%;
-  border: 18px solid var(--bg-sunk);
+  border: 27px solid var(--bg-sunk);
+  box-sizing: border-box;
 }
 
 .customer-chart-skeleton__bars {
@@ -1767,8 +1757,8 @@ p.dispatch-payment-note {
 
 .customer-donut__visual {
   position: relative;
-  width: 176px;
-  height: 176px;
+  width: 210px;
+  height: 210px;
   margin-inline: auto;
 }
 
@@ -1776,30 +1766,24 @@ p.dispatch-payment-note {
   display: block;
   width: 100%;
   height: 100%;
-}
-
-.customer-donut__halo {
-  fill: none;
-  stroke: #f6f8fb;
-  stroke-width: 30;
+  overflow: visible;
 }
 
 .customer-donut__track {
-  fill: none;
-  stroke: #edf1f7;
-  stroke-width: 20;
+  fill: #e9eef5;
 }
 
 .customer-donut__slice {
-  fill: none;
-  stroke: var(--stage);
-  stroke-width: 20;
   cursor: pointer;
-  transition: stroke-width 0.16s ease-out, opacity 0.16s ease-out;
+  transition: transform 0.18s ease-out, opacity 0.18s ease-out, filter 0.18s ease-out;
 }
 
 .customer-donut__slice[data-active='true'] {
-  stroke-width: 25;
+  filter: drop-shadow(0 6px 8px rgba(15, 31, 58, 0.3));
+}
+
+.customer-donut__visual svg[data-has-active='true'] .customer-donut__slice:not([data-active='true']) {
+  opacity: 0.42;
 }
 
 .customer-donut__center {
@@ -1816,8 +1800,9 @@ p.dispatch-payment-note {
   font-family: var(--font-display);
   font-size: var(--step-3);
   line-height: 1.05;
-  color: var(--ink);
+  color: var(--stage);
   font-variant-numeric: tabular-nums;
+  transition: color 0.16s ease-out;
 }
 
 .customer-donut__center span {
@@ -1860,10 +1845,16 @@ p.dispatch-payment-note {
 
 .customer-donut__dot {
   flex: none;
-  width: 10px;
-  height: 10px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  background: var(--stage);
+  background: radial-gradient(circle, var(--stage-lo) 0 52%, var(--stage-mid) 53% 76%, var(--stage-hi) 77% 100%);
+  box-shadow: 0 1px 2px rgba(15, 31, 58, 0.18);
+  transition: transform 0.16s ease-out;
+}
+
+.customer-donut__item[data-active='true'] .customer-donut__dot {
+  transform: scale(1.3);
 }
 
 .customer-donut__label {

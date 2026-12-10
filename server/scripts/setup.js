@@ -6,6 +6,7 @@ import { config } from '../src/config.js';
 import { pool } from '../src/db.js';
 import { hashPassword } from '../src/auth.js';
 import { DRIVER_ASSIST_SLUG } from '../src/driver-booking.js';
+import { inTransaction } from '../src/requests.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -59,10 +60,16 @@ const contactFields = [
   { key: 'start_time', label: 'Start time', type: 'time', required: true }
 ];
 
+const pickupAddressFields = [
+  { key: 'pickup_address', label: 'Pickup / street address', type: 'text', required: true },
+  { key: 'pickup_apartment', label: 'Apartment / home name and floor', type: 'text', required: false },
+  { key: 'pickup_landmark', label: 'Landmark', type: 'text', required: false }
+];
+
 const defaultFormFields = [
   ...contactFields,
   { key: 'pickup_location', label: 'Pickup location', type: 'location', required: true },
-  { key: 'pickup_address', label: 'Pickup address', type: 'textarea', required: true },
+  ...pickupAddressFields,
   { key: 'destination', label: 'Destination', type: 'text', required: false },
   {
     key: 'transmission',
@@ -105,6 +112,39 @@ async function migrate() {
   for (const column of ['driver_service_revision', 'driver_booking_revision']) {
     if (!present.has(column)) {
       await pool.query(`ALTER TABLE services ADD COLUMN ${column} INT UNSIGNED NOT NULL DEFAULT 1`);
+    }
+  }
+
+  // Split the old single Pickup address textarea into street, apartment, and
+  // landmark fields. Idempotent: only the exact legacy entry is replaced, and
+  // only when the two new keys are not already present.
+  const [[driverAssistRow]] = await pool.execute(
+    'SELECT form_fields FROM services WHERE slug = ?',
+    [DRIVER_ASSIST_SLUG]
+  );
+  let currentFormFields = driverAssistRow?.form_fields;
+  if (typeof currentFormFields === 'string') {
+    try {
+      currentFormFields = JSON.parse(currentFormFields);
+    } catch {
+      currentFormFields = null;
+    }
+  }
+  if (Array.isArray(currentFormFields)) {
+    const legacyIndex = currentFormFields.findIndex((field) => field
+      && field.key === 'pickup_address'
+      && field.label === 'Pickup address'
+      && field.type === 'textarea'
+      && field.required === true);
+    const hasPickupApartment = currentFormFields.some((field) => field?.key === 'pickup_apartment');
+    const hasPickupLandmark = currentFormFields.some((field) => field?.key === 'pickup_landmark');
+    if (legacyIndex >= 0 && !hasPickupApartment && !hasPickupLandmark) {
+      currentFormFields.splice(legacyIndex, 1, ...pickupAddressFields);
+      await pool.execute(
+        'UPDATE services SET form_fields = ? WHERE slug = ?',
+        [JSON.stringify(currentFormFields), DRIVER_ASSIST_SLUG]
+      );
+      console.log('Split the Pickup address textarea into street, apartment, and landmark fields');
     }
   }
 }
@@ -219,15 +259,21 @@ async function migrateStaff() {
     console.log('Renamed demo account driver -> employee');
   }
 
+  const [[driverService]] = await pool.execute('SELECT id FROM services WHERE slug = ?', [DRIVER_ASSIST_SLUG]);
   for (const employee of demoEmployees) {
     const [[area]] = await pool.query('SELECT id FROM areas WHERE name = ?', [employee.area]);
     const [[existing]] = await pool.query('SELECT id, password_hash, area_id FROM users WHERE username = ?', [employee.username]);
     if (!existing) {
-      await pool.execute(
-        `INSERT INTO users (username, password_hash, role, display_name, phone, area_id)
-         VALUES (?, ?, 'employee', ?, ?, ?)`,
-        [employee.username, await hashPassword(employee.password), employee.displayName, employee.phone, area?.id ?? null]
-      );
+      const passwordHash = await hashPassword(employee.password);
+      await inTransaction(async (db) => {
+        const [result] = await db.execute(
+          `INSERT INTO users (username, password_hash, role, display_name, phone, area_id)
+           VALUES (?, ?, 'employee', ?, ?, ?)`,
+          [employee.username, passwordHash, employee.displayName, employee.phone, area?.id ?? null]
+        );
+        await db.execute('INSERT INTO employee_services (employee_id, service_id) VALUES (?, ?)',
+          [result.insertId, driverService.id]);
+      });
       console.log(`Seeded employee ${employee.username}`);
     } else if (employee.username === 'employee' && existing.area_id == null) {
       await pool.execute('UPDATE users SET password_hash = ?, phone = ?, area_id = ? WHERE id = ?', [
@@ -243,7 +289,6 @@ async function migrateStaff() {
 
 const demoUsers = [
   { username: 'customer', password: 'customer123', role: 'customer', displayName: 'Demo Customer' },
-  { username: 'employee', password: 'employee123', role: 'employee', displayName: 'Demo Employee' },
   { username: 'admin', password: 'admin123', role: 'admin', displayName: 'Demo Admin' }
 ];
 

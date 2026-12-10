@@ -46,8 +46,14 @@ export function syncDriverDraft(saved, answers, settings, homeDate) {
 
   if (!previous) {
     const oldAddress = typeof answers.pickup_address === 'string' ? answers.pickup_address.trim() : '';
+    const oldApartment = typeof answers.pickup_apartment === 'string' ? answers.pickup_apartment.trim() : '';
+    const oldLandmark = typeof answers.pickup_landmark === 'string' ? answers.pickup_landmark.trim() : '';
     const newAddress = trip.pickupAddress?.trim();
     if (!newAddress && oldAddress) trip.pickupAddress = oldAddress;
+    const currentApartment = typeof trip.pickupApartment === 'string' ? trip.pickupApartment.trim() : '';
+    if (!currentApartment && oldApartment) trip.pickupApartment = oldApartment;
+    const currentLandmark = typeof trip.pickupLandmark === 'string' ? trip.pickupLandmark.trim() : '';
+    if (!currentLandmark && oldLandmark) trip.pickupLandmark = oldLandmark;
     if (!trip.destination?.trim() && typeof answers.destination === 'string') trip.destination = answers.destination.trim();
     if (!pin && settings.mapPickup.enabled && (!newAddress || newAddress === oldAddress)) {
       pin = normalizePin(answers.pickup_location);
@@ -88,6 +94,10 @@ export function tripPayload(driver) {
     pickupPin: position,
     trip: {
       pickupAddress: trip.pickupAddress,
+      ...(typeof trip.pickupApartment === 'string' && trip.pickupApartment
+        ? { pickupApartment: trip.pickupApartment } : {}),
+      ...(typeof trip.pickupLandmark === 'string' && trip.pickupLandmark
+        ? { pickupLandmark: trip.pickupLandmark } : {}),
       destination: trip.destination,
       ...(choices.timing === 'schedule' && { schedule: trip.schedule }),
       ...(choices.tripType === 'round_trip' && { return: trip.return }),

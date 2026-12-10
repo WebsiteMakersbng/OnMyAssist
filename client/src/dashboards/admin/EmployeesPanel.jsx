@@ -17,30 +17,28 @@ function AreaSelect({ id, value, areas, onChange }) {
   );
 }
 
-function ServiceEligibility({ services, serviceIds, onChange, error }) {
+function ServiceSelect({ id, services, value, onChange, error, currentService }) {
+  const showCurrent = currentService && !services.some((service) => service.id === currentService.id);
   return (
-    <fieldset className="staff-services" aria-describedby={error ? 'staff-services-error' : undefined}>
-      <legend>Eligible services</legend>
-      {services.length === 0 && <p className="muted">Add a service before assigning eligibility.</p>}
-      {services.map((service) => (
-        <label key={service.id} className="check">
-          <input
-            type="checkbox"
-            checked={serviceIds.includes(service.id)}
-            onChange={(event) => onChange(event.target.checked
-              ? [...serviceIds, service.id]
-              : serviceIds.filter((id) => id !== service.id))}
-          />
-          {service.name}{!service.isActive && ' (inactive)'}
-        </label>
-      ))}
-      {error && <p className="field__error" id="staff-services-error">{error}</p>}
-    </fieldset>
+    <div className="field" data-invalid={Boolean(error)}>
+      <label htmlFor={id}>Service</label>
+      <select id={id} value={value} onChange={onChange} required
+        aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined}>
+        <option value="">{services.length || showCurrent ? 'Choose a service' : 'No services available'}</option>
+        {showCurrent && <option value={currentService.id}>{currentService.name} (current)</option>}
+        {services.map((service) => (
+          <option key={service.id} value={service.id}>
+            {service.name}{!service.isActive && ' (inactive)'}
+          </option>
+        ))}
+      </select>
+      {error && <p className="field__error" id={`${id}-error`}>{error}</p>}
+    </div>
   );
 }
 
 function AddEmployeeForm({ areas, services, token, onAdded, onCancel }) {
-  const blank = { displayName: '', username: '', password: '', phone: '', areaId: '', serviceIds: [] };
+  const blank = { displayName: '', username: '', password: '', phone: '', areaId: '', serviceId: '' };
   const [draft, setDraft] = useState(blank);
   const [errors, setErrors] = useState({});
   const [error, setError] = useState('');
@@ -55,8 +53,8 @@ function AddEmployeeForm({ areas, services, token, onAdded, onCancel }) {
     setError('');
     setErrors({});
     try {
-      const { displayName, username, password, serviceIds } = draft;
-      const payload = { displayName, username, password, serviceIds };
+      const { displayName, username, password, serviceId } = draft;
+      const payload = { displayName, username, password, serviceIds: serviceId ? [Number(serviceId)] : [] };
       if (draft.phone) payload.phone = draft.phone;
       if (draft.areaId) payload.areaId = Number(draft.areaId);
       const data = await api('/admin/employees', { method: 'POST', token, body: JSON.stringify(payload) });
@@ -105,10 +103,11 @@ function AddEmployeeForm({ areas, services, token, onAdded, onCancel }) {
         </div>
       </div>
       <AreaSelect id="emp-area" value={draft.areaId} areas={areas} onChange={set('areaId')} />
-      <ServiceEligibility
+      <ServiceSelect
+        id="emp-service"
         services={services}
-        serviceIds={draft.serviceIds}
-        onChange={(serviceIds) => setDraft((current) => ({ ...current, serviceIds }))}
+        value={draft.serviceId}
+        onChange={set('serviceId')}
         error={errors.serviceIds}
       />
       <div className="form__submit">
@@ -124,11 +123,12 @@ function AddEmployeeForm({ areas, services, token, onAdded, onCancel }) {
 }
 
 function EditEmployeeForm({ employee, areas, services, token, onSaved, onCancel }) {
+  const currentService = employee.services?.length === 1 ? employee.services[0] : null;
   const [draft, setDraft] = useState({
     displayName: employee.displayName,
     phone: employee.phone || '',
     areaId: employee.area ? String(employee.area.id) : '',
-    serviceIds: employee.serviceIds || [],
+    serviceId: currentService ? String(currentService.id) : '',
     isActive: employee.isActive,
     password: ''
   });
@@ -152,7 +152,7 @@ function EditEmployeeForm({ employee, areas, services, token, onSaved, onCancel 
         displayName: draft.displayName,
         phone: draft.phone,
         areaId: draft.areaId ? Number(draft.areaId) : null,
-        serviceIds: draft.serviceIds,
+        serviceIds: draft.serviceId ? [Number(draft.serviceId)] : [],
         isActive: draft.isActive
       };
       if (draft.password) payload.password = draft.password;
@@ -191,10 +191,12 @@ function EditEmployeeForm({ employee, areas, services, token, onSaved, onCancel 
         </div>
       </div>
       <AreaSelect id={`emp-${employee.id}-area`} value={draft.areaId} areas={areas} onChange={set('areaId')} />
-      <ServiceEligibility
+      <ServiceSelect
+        id={`emp-${employee.id}-service`}
         services={services}
-        serviceIds={draft.serviceIds}
-        onChange={(serviceIds) => setDraft((current) => ({ ...current, serviceIds }))}
+        value={draft.serviceId}
+        onChange={set('serviceId')}
+        currentService={currentService}
         error={errors.serviceIds}
       />
       <div className="field" data-invalid={invalid('password')}>

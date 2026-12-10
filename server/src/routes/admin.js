@@ -232,13 +232,12 @@ adminRouter.post('/requests/:id/assign', async (req, res, next) => {
       }
 
       const [[latest]] = await db.execute(LATEST_ASSIGNMENT, [id]);
-      if (request.status === 'assigned' && request.assigned_employee_id === employeeId && latest?.status === 'pending') {
-        return null;
-      }
-      if (expectedAssignmentId !== undefined && expectedAssignmentId !== (latest?.id ?? null)) {
+      const retry = request.status === 'assigned' && request.assigned_employee_id === employeeId &&
+        latest?.status === 'pending' && latest.employee_id === employeeId;
+      if (!retry && expectedAssignmentId !== undefined && expectedAssignmentId !== (latest?.id ?? null)) {
         return { status: 409, error: 'This request assignment has changed. Refresh the available employees and try again.' };
       }
-      if (employeeId === excludedEmployee(request, latest)) {
+      if (!retry && employeeId === excludedEmployee(request, latest)) {
         return { status: 409, error: 'Choose a different employee for this request.' };
       }
 
@@ -250,13 +249,14 @@ adminRouter.post('/requests/:id/assign', async (req, res, next) => {
         return { status: 409, error: 'That employee is no longer available for this service.' };
       }
       const [[eligible]] = await db.execute(
-        `SELECT es.employee_id FROM employee_services es JOIN services s ON s.id = es.service_id
-         WHERE es.employee_id = ? AND es.service_id = ? AND es.is_online = 1 AND s.is_active = 1 FOR UPDATE`,
+        `SELECT es.is_online FROM employee_services es JOIN services s ON s.id = es.service_id
+         WHERE es.employee_id = ? AND es.service_id = ? AND s.is_active = 1 FOR UPDATE`,
         [employeeId, request.service_id]
       );
-      if (!eligible) {
+      if (!eligible || (!retry && !eligible.is_online)) {
         return { status: 409, error: 'That employee is no longer available for this service.' };
       }
+      if (retry) return null;
       await db.execute(
         `UPDATE request_assignments SET status = 'cancelled', responded_at = NOW()
          WHERE request_id = ? AND status IN ('pending', 'accepted')`,
@@ -357,23 +357,6 @@ async function employeesFromRows(rows) {
   return rows.map((row) => employeeFromRow(row, byEmployee.get(row.id)));
 }
 
-async function setEmployeeServices(db, employeeId, serviceIds) {
-  if (!serviceIds) return;
-  const placeholders = serviceIds.map(() => '?').join(',');
-  await db.execute(
-    `DELETE FROM employee_services WHERE employee_id = ?${serviceIds.length ? ` AND service_id NOT IN (${placeholders})` : ''}`,
-    [employeeId, ...serviceIds]
-  );
-  if (serviceIds.length) {
-    await db.execute(
-      `INSERT INTO employee_services (employee_id, service_id)
-       VALUES ${serviceIds.map(() => '(?, ?)').join(',')}
-       ON DUPLICATE KEY UPDATE is_online = employee_services.is_online`,
-      serviceIds.flatMap((serviceId) => [employeeId, serviceId])
-    );
-  }
-}
-
 async function validateEmployee(body, { creating }) {
   const errors = {};
   const displayName = String(body.displayName || '').trim();
@@ -381,7 +364,7 @@ async function validateEmployee(body, { creating }) {
   const password = String(body.password || '');
   const phone = String(body.phone || '').trim();
   const areaId = body.areaId == null || body.areaId === '' ? null : parseId(body.areaId);
-  let serviceIds;
+  let serviceId;
 
   if (displayName.length < 2 || displayName.length > 120) errors.displayName = 'Enter the employee name';
   if (creating && !/^[a-z0-9._-]{3,64}$/.test(username)) {
@@ -393,19 +376,17 @@ async function validateEmployee(body, { creating }) {
   if (areaId && !(await query('SELECT id FROM areas WHERE id = ?', [areaId])).length) {
     errors.areaId = 'That area no longer exists';
   }
-  if (body.serviceIds !== undefined) {
-    if (!Array.isArray(body.serviceIds) || body.serviceIds.some((id) => !parseId(id))) {
-      errors.serviceIds = 'Choose services from the catalog';
-    } else {
-      serviceIds = [...new Set(body.serviceIds.map(parseId))];
-      if (serviceIds.length && (await query(
-        `SELECT id FROM services WHERE id IN (${serviceIds.map(() => '?').join(',')})`, serviceIds
-      )).length !== serviceIds.length) {
-        errors.serviceIds = 'One or more selected services no longer exist';
-      }
+  if (creating || body.serviceIds !== undefined) {
+    if (Array.isArray(body.serviceIds) && body.serviceIds.length === 1) {
+      serviceId = parseId(body.serviceIds[0]);
+    }
+    if (!serviceId) {
+      errors.serviceIds = 'Choose one service from the catalog';
+    } else if (!(await query('SELECT id FROM services WHERE id = ?', [serviceId])).length) {
+      errors.serviceIds = 'The selected service no longer exists';
     }
   }
-  return { errors, values: { displayName, username, password, phone: phone || null, areaId, serviceIds } };
+  return { errors, values: { displayName, username, password, phone: phone || null, areaId, serviceId } };
 }
 
 adminRouter.get('/employees', async (req, res, next) => {
@@ -432,7 +413,8 @@ adminRouter.post('/employees', async (req, res, next) => {
          VALUES (?, ?, 'employee', ?, ?, ?)`,
         [values.username, passwordHash, values.displayName, values.phone, values.areaId]
       );
-      await setEmployeeServices(db, result.insertId, values.serviceIds);
+      await db.execute('INSERT INTO employee_services (employee_id, service_id) VALUES (?, ?)',
+        [result.insertId, values.serviceId]);
       return result.insertId;
     });
     const [employee] = await employeesFromRows(await query(`${EMPLOYEE_SELECT} AND u.id = ?`, [id]));
@@ -457,19 +439,38 @@ adminRouter.put('/employees/:id', async (req, res, next) => {
 
     const isActive = req.body?.isActive === false ? 0 : 1;
     const passwordHash = values.password ? await hashPassword(values.password) : null;
-    const found = await inTransaction(async (db) => {
+    const outcome = await inTransaction(async (db) => {
       const [[employee]] = await db.execute("SELECT id FROM users WHERE id = ? AND role = 'employee' FOR UPDATE", [id]);
-      if (!employee) return false;
+      if (!employee) return { status: 404, error: 'Employee not found' };
+      const [services] = await db.execute('SELECT service_id FROM employee_services WHERE employee_id = ?', [id]);
+      const currentServiceId = services.length === 1 ? services[0].service_id : null;
+      const serviceId = values.serviceId ?? currentServiceId;
+      if (!serviceId) {
+        return { status: 400, error: 'Validation failed', details: { serviceIds: 'Choose one service from the catalog' } };
+      }
+
+      if (serviceId !== currentServiceId) {
+        // Dispatch and offer responses take the employee lock before writing their state.
+        const [[pending]] = await db.execute(
+          `SELECT ra.id FROM request_assignments ra JOIN service_requests r ON r.id = ra.request_id
+           WHERE ra.employee_id = ? AND ra.status = 'pending' AND r.assigned_employee_id = ra.employee_id
+             AND r.status = 'assigned' LIMIT 1`,
+          [id]
+        );
+        if (pending) return { status: 409, error: 'Return the pending offer to the queue before changing this service.' };
+        await db.execute('DELETE FROM employee_services WHERE employee_id = ?', [id]);
+        await db.execute('INSERT INTO employee_services (employee_id, service_id) VALUES (?, ?)', [id, serviceId]);
+      }
+
       await db.execute(
         `UPDATE users SET display_name = ?, phone = ?, area_id = ?, is_active = ?,
          password_hash = COALESCE(?, password_hash) WHERE id = ?`,
         [values.displayName, values.phone, values.areaId, isActive, passwordHash, id]
       );
-      await setEmployeeServices(db, id, values.serviceIds);
       if (!isActive) await db.execute('UPDATE employee_services SET is_online = 0 WHERE employee_id = ?', [id]);
-      return true;
+      return null;
     });
-    if (!found) return res.status(404).json({ error: 'Employee not found' });
+    if (outcome) return res.status(outcome.status).json({ error: outcome.error, details: outcome.details });
     const [employee] = await employeesFromRows(await query(`${EMPLOYEE_SELECT} AND u.id = ?`, [id]));
     return res.json({ employee });
   } catch (error) {

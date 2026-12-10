@@ -125,6 +125,10 @@ export async function loadEmployeeAssignments(employeeId) {
      ${REQUEST_TABLES} JOIN request_assignments ra ON ra.request_id = r.id
      WHERE ra.employee_id = ?
        AND (ra.status IN ('pending', 'accepted') OR ra.assigned_at > NOW() - INTERVAL 30 DAY)
+       AND (
+         NOT (r.assigned_employee_id <=> ra.employee_id AND ra.status = 'pending' AND r.status = 'assigned')
+         OR EXISTS (SELECT 1 FROM employee_services es WHERE es.employee_id = ra.employee_id AND es.service_id = r.service_id)
+       )
      ORDER BY ra.assigned_at DESC, ra.id DESC LIMIT 100`,
     [employeeId]
   );
@@ -367,18 +371,36 @@ export async function checkBooking(body, { db, booker, submitting = Boolean(db) 
   };
 }
 
+// MariaDB snapshot isolation aborts a transaction with ER_CHECKREAD when a
+// row it read has since been changed and committed by a concurrent
+// transaction. The work is database only inside every caller, so restarting
+// the transaction on a fresh snapshot is safe; other errors (including
+// ER_LOCK_DEADLOCK and ER_DUP_ENTRY) keep their existing handling.
+const CHECKREAD_MAX_ATTEMPTS = 5;
+
+function isCheckRead(error) {
+  return error?.code === 'ER_CHECKREAD' || error?.errno === 1020;
+}
+
 // Runs fn(connection) inside a transaction.
 export async function inTransaction(fn) {
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const result = await fn(connection);
-    await connection.commit();
-    return result;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
+  for (let attempt = 1; ; attempt += 1) {
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const result = await fn(connection);
+      await connection.commit();
+      return result;
+    } catch (error) {
+      if (isCheckRead(error) && attempt < CHECKREAD_MAX_ATTEMPTS) {
+        await connection.rollback().catch(() => {});
+      } else {
+        await connection.rollback();
+        throw error;
+      }
+    } finally {
+      connection.release();
+    }
+    await new Promise((resolve) => setTimeout(resolve, attempt * 10));
   }
 }

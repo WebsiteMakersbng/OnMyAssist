@@ -7,6 +7,8 @@ import { it } from 'node:test';
 import { buildSteps, clearDraft, readDraft, restoreDraftFor, saveDraft } from '../../client/src/components/booking/steps.js';
 import { syncDriverDraft, tripPayload } from '../../client/src/components/booking/driverDraft.js';
 import { RIDER_CONTACT as RIDER_KIND_CONTACT, RIDER_SELF, validateRider } from '../../client/src/components/booking/riderDraft.js';
+import { structuredTripFields } from '../../shared/driver-trip.mjs';
+import { validateDriverTrip } from '../src/driver-trip.js';
 
 const vehicleOptions = {
   revision: 1,
@@ -19,7 +21,9 @@ const formFields = [
   { key: 'service_date', label: 'Date', type: 'date', required: true },
   { key: 'start_time', label: 'Start time', type: 'time', required: true },
   { key: 'pickup_location', label: 'Pickup location', type: 'location', required: true },
-  { key: 'pickup_address', label: 'Pickup address', type: 'textarea', required: true },
+  { key: 'pickup_address', label: 'Pickup / street address', type: 'text', required: true },
+  { key: 'pickup_apartment', label: 'Apartment / home name and floor', type: 'text', required: false },
+  { key: 'pickup_landmark', label: 'Landmark', type: 'text', required: false },
   { key: 'destination', label: 'Destination', type: 'text', required: false },
   { key: 'transmission', label: 'Your car', type: 'select', required: true, options: ['Manual', 'Automatic'] }
 ];
@@ -70,7 +74,16 @@ it('AC-1: legacy mode keeps the original steps, fields, and headings', () => {
   assert.equal(where.heading, 'Where should we come?');
   assert.equal(where.asksTrip, false);
   assert.equal(where.asksVehicle, true);
-  assert.deepEqual(where.fields.map(({ key }) => key), ['pickup_location', 'pickup_address', 'destination']);
+  assert.deepEqual(where.fields.map(({ key }) => key), [
+    'pickup_location', 'pickup_address', 'pickup_apartment', 'pickup_landmark', 'destination'
+  ]);
+  assert.deepEqual(where.fields.map(({ key, label, type, required }) => ({ key, label, type, required })), [
+    { key: 'pickup_location', label: 'Pickup location', type: 'location', required: true },
+    { key: 'pickup_address', label: 'Pickup / street address', type: 'text', required: true },
+    { key: 'pickup_apartment', label: 'Apartment / home name and floor', type: 'text', required: false },
+    { key: 'pickup_landmark', label: 'Landmark', type: 'text', required: false },
+    { key: 'destination', label: 'Destination', type: 'text', required: false }
+  ], 'the apartment and landmark fields belong to Location, not Details');
 
   const when = steps[2];
   assert.equal(when.title, 'Schedule');
@@ -232,6 +245,101 @@ it('AC-5: the booking payload carries the city only for Another contact', () => 
   const forMeSent = tripPayload(forMe);
   assert.equal('riderContact' in forMeSent.trip, false, 'For me must not send a rider contact');
   assert.deepEqual(forMeSent.trip.pickupAddress, 'Fixture Pickup');
+});
+
+it('pickup split: structured mode owns pickup_apartment and pickup_landmark like pickup_address', () => {
+  assert.equal(structuredTripFields.has('pickup_address'), true);
+  assert.equal(structuredTripFields.has('pickup_apartment'), true);
+  assert.equal(structuredTripFields.has('pickup_landmark'), true);
+  const steps = buildSteps(structuredService(), areas);
+  const where = steps.find(({ id }) => id === 'where');
+  assert.deepEqual(where.fields, [], 'the planner owns the split pickup fields');
+});
+
+it('pickup split: the draft seeds apartment and landmark from legacy answers, keeps them, and sends them', () => {
+  const seeded = syncDriverDraft(undefined, {
+    pickup_address: '  12 Road No 36  ',
+    pickup_apartment: '  Flat 4B, Sri Sai Enclave, floor 2  ',
+    pickup_landmark: '  Near KBR Park  '
+  }, SETTINGS, undefined);
+  assert.equal(seeded.trip.pickupAddress, '12 Road No 36');
+  assert.equal(seeded.trip.pickupApartment, 'Flat 4B, Sri Sai Enclave, floor 2');
+  assert.equal(seeded.trip.pickupLandmark, 'Near KBR Park');
+
+  const refreshed = syncDriverDraft(seeded, {}, { ...SETTINGS, revision: 2 }, undefined);
+  assert.equal(refreshed.trip.pickupApartment, 'Flat 4B, Sri Sai Enclave, floor 2');
+  assert.equal(refreshed.trip.pickupLandmark, 'Near KBR Park');
+
+  const sent = tripPayload(refreshed);
+  assert.equal(sent.trip.pickupApartment, 'Flat 4B, Sri Sai Enclave, floor 2');
+  assert.equal(sent.trip.pickupLandmark, 'Near KBR Park');
+
+  const emptySent = tripPayload(syncDriverDraft(undefined, {}, SETTINGS, undefined));
+  assert.equal(emptySent.trip.pickupApartment, undefined);
+  assert.equal(emptySent.trip.pickupLandmark, undefined);
+});
+
+it('pickup split: validateDriverTrip trims optional apartment and landmark and omits empty ones', () => {
+  const choices = {
+    timing: { id: 'pickup_now' },
+    tripType: { id: 'one_way' },
+    rider: { id: 'for_me' }
+  };
+  const run = (extra) => {
+    const errors = {};
+    const trip = validateDriverTrip(
+      { pickupAddress: 'Fixture Pickup', destination: 'Fixture Destination', ...extra },
+      choices, null, undefined, errors
+    );
+    return { trip, errors };
+  };
+
+  const saved = run({ pickupApartment: '  Flat 4B  ', pickupLandmark: '  Near KBR Park  ' });
+  assert.deepEqual(saved.errors, {});
+  assert.equal(saved.trip.pickupApartment, 'Flat 4B');
+  assert.equal(saved.trip.pickupLandmark, 'Near KBR Park');
+
+  for (const extra of [{}, { pickupApartment: '', pickupLandmark: '' }, { pickupApartment: '   ', pickupLandmark: '  ' }]) {
+    const { trip, errors } = run(extra);
+    assert.deepEqual(errors, {});
+    assert.equal(Object.hasOwn(trip, 'pickupApartment'), false);
+    assert.equal(Object.hasOwn(trip, 'pickupLandmark'), false);
+  }
+});
+
+it('pickup split: validateDriverTrip rejects non-string or over-long apartment and landmark values', () => {
+  const choices = {
+    timing: { id: 'pickup_now' },
+    tripType: { id: 'one_way' },
+    rider: { id: 'for_me' }
+  };
+  const run = (extra) => {
+    const errors = {};
+    const trip = validateDriverTrip(
+      { pickupAddress: 'Fixture Pickup', destination: 'Fixture Destination', ...extra },
+      choices, null, undefined, errors
+    );
+    return { trip, errors };
+  };
+
+  const badApartment = run({ pickupApartment: 42 });
+  assert.equal(
+    badApartment.errors['driverBooking.trip.pickupApartment'],
+    'Enter an apartment / home name and floor of 1 to 255 characters.'
+  );
+  assert.equal(Object.hasOwn(badApartment.trip, 'pickupApartment'), false);
+
+  const longLandmark = run({ pickupLandmark: 'x'.repeat(256) });
+  assert.equal(
+    longLandmark.errors['driverBooking.trip.pickupLandmark'],
+    'Enter a landmark of 1 to 255 characters.'
+  );
+  assert.equal(Object.hasOwn(longLandmark.trip, 'pickupLandmark'), false);
+
+  const atLimit = run({ pickupApartment: 'a'.repeat(255), pickupLandmark: 'b'.repeat(255) });
+  assert.deepEqual(atLimit.errors, {});
+  assert.equal(atLimit.trip.pickupApartment.length, 255);
+  assert.equal(atLimit.trip.pickupLandmark.length, 255);
 });
 
 // Feature 14 removed the Discard draft choice from the booking page but kept

@@ -47,6 +47,8 @@ export default function AnswerList({ request: { answers, driverBookingSnapshot, 
       {trip && (
         <>
           {trip.pickupAddress && <div><dt>Pickup address</dt><dd>{trip.pickupAddress}</dd></div>}
+          {trip.pickupApartment && <div><dt>Apartment / home name and floor</dt><dd>{trip.pickupApartment}</dd></div>}
+          {trip.pickupLandmark && <div><dt>Landmark</dt><dd>{trip.pickupLandmark}</dd></div>}
           {trip.destination && <div><dt>Destination</dt><dd>{trip.destination}</dd></div>}
           {trip.scheduleAt && <div><dt>Scheduled pickup (Hyderabad)</dt><dd>{formatTripDateTime(trip.scheduleAt)}</dd></div>}
           {choices?.tripType?.id === 'round_trip' && trip.pickupAddress && <div><dt>Return to</dt><dd>{trip.pickupAddress}</dd></div>}

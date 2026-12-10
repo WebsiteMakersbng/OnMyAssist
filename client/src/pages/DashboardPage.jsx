@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import AdminDashboard from '../dashboards/AdminDashboard.jsx';
 import { ADMIN_SECTIONS } from '../dashboards/admin/sections.js';
 import { CUSTOMER_SECTIONS } from '../dashboards/customer/customerUtils.js';
+import { EMPLOYEE_SECTIONS } from '../dashboards/employee/employeeUtils.js';
 import CustomerDashboard from '../dashboards/CustomerDashboard.jsx';
 import EmployeeDashboard from '../dashboards/EmployeeDashboard.jsx';
 
@@ -22,7 +23,8 @@ export default function DashboardPage() {
   }, [staleSession, signOut]);
 
   if (role === 'driver') {
-    return <Navigate to={{ pathname: '/dashboard/employee', search, hash }} replace />;
+    const pathname = section ? `/dashboard/employee/${section}` : '/dashboard/employee';
+    return <Navigate to={{ pathname, search, hash }} replace />;
   }
 
   if (!token || !user) {
@@ -39,7 +41,8 @@ export default function DashboardPage() {
 
   if (section && !(
     (activeRole === 'admin' && ADMIN_SECTIONS.includes(section)) ||
-    (activeRole === 'customer' && CUSTOMER_SECTIONS.includes(section))
+    (activeRole === 'customer' && CUSTOMER_SECTIONS.includes(section)) ||
+    (activeRole === 'employee' && EMPLOYEE_SECTIONS.includes(section))
   )) {
     return <Navigate to={`/dashboard/${activeRole}`} replace />;
   }
@@ -58,5 +61,5 @@ export default function DashboardPage() {
     return <CustomerDashboard token={token} section={section || ''} user={user} onSignOut={handleSignOut} />;
   }
 
-  return <EmployeeDashboard token={token} user={user} onSignOut={handleSignOut} />;
+  return <EmployeeDashboard token={token} section={section || ''} user={user} onSignOut={handleSignOut} />;
 }

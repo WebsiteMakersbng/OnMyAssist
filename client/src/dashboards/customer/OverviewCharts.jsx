@@ -3,11 +3,70 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight } from '../../components/Icons.jsx';
 import { buildMonthlyBarData, buildStatusDonutData } from './customerUtils.js';
 
-const RADIUS = 74;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+// Donut geometry (200x200 viewBox): one thick ring with a recessed centre disc.
+const DONUT_CX = 100;
+const DONUT_CY = 100;
+const R_OUTER = 88;
+const R_INNER = 60;
+const SLICE_GAP_DEG = 1.6;
+const SLICE_LIFT = 6;
+
+// Two-tone slice colours: a vivid band on the inner rim grading to a
+// pastel band on the outer rim. Keep in sync with the --stage-hi /
+// --stage-mid / --stage-lo variables in dashboards/admin.css, which
+// colour the legend dots for the same statuses.
+const STATUS_GRADIENTS = {
+  new: { hi: '#ffaaa5', mid: '#ef4b53', deep: '#d92c39' },
+  assigned: { hi: '#ffd97a', mid: '#f59e0b', deep: '#dd7f02' },
+  accepted: { hi: '#8fb2ff', mid: '#3b6fe0', deep: '#2b54c4' },
+  in_progress: { hi: '#b3a6ff', mid: '#6a5cff', deep: '#4f3fe0' },
+  completed: { hi: '#74e8c0', mid: '#0fb996', deep: '#089a7c' },
+  cancelled: { hi: '#d5dde8', mid: '#9fb0c3', deep: '#7e90a8' }
+};
+
+const fmt = (value) => Number(value.toFixed(2));
+
+// Angle is degrees clockwise from 12 o'clock.
+function polar(radius, angleDeg) {
+  const rad = (angleDeg * Math.PI) / 180;
+  return [DONUT_CX + radius * Math.sin(rad), DONUT_CY - radius * Math.cos(rad)];
+}
+
+function annularSectorPath(startDeg, endDeg) {
+  const [x1, y1] = polar(R_OUTER, startDeg);
+  const [x2, y2] = polar(R_OUTER, endDeg);
+  const [x3, y3] = polar(R_INNER, endDeg);
+  const [x4, y4] = polar(R_INNER, startDeg);
+  const largeArc = endDeg - startDeg > 180 ? 1 : 0;
+  return [
+    `M ${fmt(x1)} ${fmt(y1)}`,
+    `A ${R_OUTER} ${R_OUTER} 0 ${largeArc} 1 ${fmt(x2)} ${fmt(y2)}`,
+    `L ${fmt(x3)} ${fmt(y3)}`,
+    `A ${R_INNER} ${R_INNER} 0 ${largeArc} 0 ${fmt(x4)} ${fmt(y4)}`,
+    'Z'
+  ].join(' ');
+}
+
+function fullAnnulusPath() {
+  const [topOuterX, topOuterY] = polar(R_OUTER, 0);
+  const [bottomOuterX, bottomOuterY] = polar(R_OUTER, 180);
+  const [topInnerX, topInnerY] = polar(R_INNER, 0);
+  const [bottomInnerX, bottomInnerY] = polar(R_INNER, 180);
+  return [
+    `M ${fmt(topOuterX)} ${fmt(topOuterY)}`,
+    `A ${R_OUTER} ${R_OUTER} 0 1 1 ${fmt(bottomOuterX)} ${fmt(bottomOuterY)}`,
+    `A ${R_OUTER} ${R_OUTER} 0 1 1 ${fmt(topOuterX)} ${fmt(topOuterY)}`,
+    'Z',
+    `M ${fmt(topInnerX)} ${fmt(topInnerY)}`,
+    `A ${R_INNER} ${R_INNER} 0 1 0 ${fmt(bottomInnerX)} ${fmt(bottomInnerY)}`,
+    `A ${R_INNER} ${R_INNER} 0 1 0 ${fmt(topInnerX)} ${fmt(topInnerY)}`,
+    'Z'
+  ].join(' ');
+}
 
 export function StatusDonutChart({ requests, loading, error, onRetry }) {
   const navigate = useNavigate();
+  const gradientId = useId().replace(/:/g, '');
   const [activeStatus, setActiveStatus] = useState(null);
   const { total, slices } = buildStatusDonutData(requests);
   const activeSlice = slices.find((slice) => slice.status === activeStatus) ?? null;
@@ -17,15 +76,25 @@ export function StatusDonutChart({ requests, loading, error, onRetry }) {
     .reduce((sum, slice) => sum + slice.count, 0);
   const completedCount = slices.find((slice) => slice.status === 'completed')?.count ?? 0;
 
-  let offset = 0;
-  const arcs = slices
-    .filter((slice) => slice.count > 0)
-    .map((slice) => {
-      const length = total > 0 ? (slice.count / total) * CIRCUMFERENCE : 0;
-      const arc = { ...slice, length, offset };
-      offset += length;
-      return arc;
-    });
+  const visibleSlices = slices.filter((slice) => slice.count > 0);
+  let cursor = 0;
+  const arcs = visibleSlices.map((slice) => {
+    const sweep = total > 0 ? (slice.count / total) * 360 : 0;
+    const pad = visibleSlices.length > 1 ? Math.min(SLICE_GAP_DEG, sweep * 0.18) : 0;
+    const start = cursor + pad;
+    const end = cursor + sweep - pad;
+    cursor += sweep;
+    const midRad = (((start + end) / 2) * Math.PI) / 180;
+    return {
+      ...slice,
+      start,
+      end,
+      path: sweep >= 359.99 ? fullAnnulusPath() : annularSectorPath(start, end),
+      dx: SLICE_LIFT * Math.sin(midRad),
+      dy: -SLICE_LIFT * Math.cos(midRad)
+    };
+  });
+  const trackPath = fullAnnulusPath();
 
   return (
     <section className="admin-panel customer-chart-panel customer-donut-panel" aria-busy={loading}>
@@ -75,28 +144,55 @@ export function StatusDonutChart({ requests, loading, error, onRetry }) {
 
           <div className="customer-donut">
             <div className="customer-donut__visual">
-              <svg viewBox="0 0 200 200" width="200" height="200" aria-hidden="true">
-                <circle className="customer-donut__halo" cx="100" cy="100" r={RADIUS} />
-                <circle className="customer-donut__track" cx="100" cy="100" r={RADIUS} />
+              <svg
+                viewBox="0 0 200 200"
+                width="200"
+                height="200"
+                aria-hidden="true"
+                data-has-active={Boolean(activeStatus)}
+              >
+                <defs>
+                  {Object.entries(STATUS_GRADIENTS).map(([status, grade]) => (
+                    <radialGradient
+                      key={status}
+                      id={`${gradientId}-slice-${status}`}
+                      gradientUnits="userSpaceOnUse"
+                      cx={DONUT_CX}
+                      cy={DONUT_CY}
+                      r={R_OUTER}
+                    >
+                      <stop offset="68.2%" stopColor={grade.deep} />
+                      <stop offset="81%" stopColor={grade.mid} />
+                      <stop offset="85%" stopColor={grade.mid} />
+                      <stop offset="89%" stopColor={grade.hi} />
+                      <stop offset="100%" stopColor={grade.hi} />
+                    </radialGradient>
+                  ))}
+                </defs>
+
+                <path className="customer-donut__track" d={trackPath} fillRule="evenodd" />
                 {arcs.map((arc) => (
-                  <circle
+                  <path
                     key={arc.status}
-                    cx="100"
-                    cy="100"
-                    r={RADIUS}
+                    d={arc.path}
+                    fillRule="evenodd"
+                    fill={`url(#${gradientId}-slice-${arc.status})`}
                     data-stage={arc.status}
                     data-active={activeStatus === arc.status}
                     className="customer-donut__slice"
-                    strokeDasharray={`${arc.length} ${Math.max(0, CIRCUMFERENCE - arc.length)}`}
-                    strokeDashoffset={-arc.offset}
-                    transform="rotate(-90 100 100)"
+                    style={{
+                      transform:
+                        activeStatus === arc.status
+                          ? `translate(${arc.dx}px, ${arc.dy}px)`
+                          : 'translate(0px, 0px)'
+                    }}
                     onMouseEnter={() => setActiveStatus(arc.status)}
                     onMouseLeave={() => setActiveStatus(null)}
                     onClick={() => navigate(arc.to)}
                   />
                 ))}
               </svg>
-              <div className="customer-donut__center">
+              <div className="customer-donut__center" data-stage={activeSlice?.status ?? 'all'}>
                 <strong>{activeSlice ? activeSlice.count : total}</strong>
                 <span>{activeSlice ? activeSlice.label : (total === 1 ? 'booking' : 'bookings')}</span>
               </div>

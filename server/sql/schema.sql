@@ -188,7 +188,7 @@ CREATE TABLE IF NOT EXISTS employee_services (
   employee_id INT UNSIGNED NOT NULL,
   service_id INT UNSIGNED NOT NULL,
   is_online TINYINT(1) NOT NULL DEFAULT 0,
-  PRIMARY KEY (employee_id, service_id),
+  PRIMARY KEY (employee_id),
   KEY idx_employee_services_available (service_id, is_online),
   CONSTRAINT fk_employee_services_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE CASCADE,
   CONSTRAINT fk_employee_services_service FOREIGN KEY (service_id) REFERENCES services (id) ON DELETE CASCADE

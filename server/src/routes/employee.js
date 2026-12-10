@@ -77,7 +77,7 @@ async function act(req, res, next, change) {
 
       // Match the admin's lock order so responses and transfers serialize on the request.
       const [[request]] = await db.execute(
-        'SELECT status, assigned_employee_id FROM service_requests WHERE id = ? FOR UPDATE', [offer.request_id]
+        'SELECT status, assigned_employee_id, service_id FROM service_requests WHERE id = ? FOR UPDATE', [offer.request_id]
       );
       if (request?.assigned_employee_id !== req.user.id) return gone;
       const [[employee]] = await db.execute('SELECT is_active FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
@@ -87,7 +87,7 @@ async function act(req, res, next, change) {
         [id, req.user.id]
       );
       if (!assignment) return { status: 404, error: 'Assignment not found' };
-      return change(db, { ...assignment, request_status: request.status });
+      return change(db, { ...assignment, request_status: request.status, service_id: request.service_id });
     });
     if (outcome?.error) return res.status(outcome.status).json({ error: outcome.error });
     return res.json({ ok: true, ...outcome });
@@ -101,6 +101,11 @@ const gone = { status: 409, error: 'This job is no longer assigned to you.' };
 employeeRouter.post('/assignments/:id/accept', (req, res, next) =>
   act(req, res, next, async (db, assignment) => {
     if (assignment.status !== 'pending' || assignment.request_status !== 'assigned') return gone;
+    const [[service]] = await db.execute(
+      'SELECT service_id FROM employee_services WHERE employee_id = ? AND service_id = ? FOR UPDATE',
+      [req.user.id, assignment.service_id]
+    );
+    if (!service) return { status: 409, error: 'This offer is no longer available for your service.' };
     await db.execute("UPDATE request_assignments SET status = 'accepted', responded_at = NOW() WHERE id = ?", [assignment.id]);
     await db.execute("UPDATE service_requests SET status = 'accepted' WHERE id = ?", [assignment.request_id]);
     return { status: 'accepted', requestStatus: 'accepted' };

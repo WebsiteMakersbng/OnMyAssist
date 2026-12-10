@@ -5,12 +5,12 @@ import { DRIVER_BOOKING_GROUP_LABELS, formatDistanceRate } from '../../driverBoo
 import { normalizePin, selectedCategory } from './driverDraft.js';
 import PickupPicker from './PickupPicker.jsx';
 
-function TripField({ name, label, value, error, onChange, short, type = 'text', ...options }) {
+function TripField({ name, label, value, error, onChange, short, optional, fieldClassName, type = 'text', ...options }) {
   const id = `trip-${name}`;
   const Control = type === 'textarea' ? 'textarea' : 'input';
   return (
-    <div className={`field${short ? ' field--half' : ''}`} data-invalid={Boolean(error)}>
-      <label htmlFor={id}>{label}</label>
+    <div className={`field${short ? ' field--half' : ''}${fieldClassName ? ` ${fieldClassName}` : ''}`} data-invalid={Boolean(error)}>
+      <label htmlFor={id}>{label}{optional && <> <span className="hint">(optional)</span></>}</label>
       <Control
         id={id}
         type={Control === 'input' ? type : undefined}
@@ -199,7 +199,11 @@ export default function DriverTripFields({ checkout, driver, serviceId, areaId, 
       </div>
 
       {pickupArea}
-      {field('pickupAddress', 'Pickup address', { type: 'textarea', maxLength: 500, required: true })}
+      <div className="pickup-address-fields">
+        {field('pickupAddress', 'Pickup / street address', { maxLength: 500, required: true, fieldClassName: 'field--pickup-street' })}
+        {field('pickupApartment', 'Apartment / home name and floor', { maxLength: 255, optional: true, fieldClassName: 'field--pickup-secondary' })}
+        {field('pickupLandmark', 'Landmark', { maxLength: 255, optional: true, fieldClassName: 'field--pickup-secondary' })}
+      </div>
       {map.enabled && (
         <PickupControls
           key={`${serviceId}:${settings.revision}`}

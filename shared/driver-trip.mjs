@@ -22,7 +22,8 @@ export function tripPickupWindow(now = new Date()) {
 }
 
 export const structuredTripFields = new Set([
-  'pickup_location', 'pickup_address', 'destination', 'service_date', 'start_time'
+  'pickup_location', 'pickup_address', 'pickup_apartment', 'pickup_landmark',
+  'destination', 'service_date', 'start_time'
 ]);
 
 export const BOOKING_PHONE_RE = /^[0-9+\-\s()]{7,20}$/;

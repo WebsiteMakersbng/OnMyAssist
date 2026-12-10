@@ -62,9 +62,15 @@ project. Adjust the credentials there if your setup differs.
 npm run db:setup
 ```
 
-That command creates the database if needed, applies `server/sql/schema.sql`, and seeds the
-Driver Assist and three demo users. It also adds two demo employees. Running setup again
-preserves the existing Driver Assist settings.
+That command creates the database if needed, applies `server/sql/schema.sql`, and seeds
+Driver Assist and the demo users. On a fresh database it assigns each demo employee
+(`employee`, `ravi`, and `sana`) one service, Driver Assist. Running setup again preserves
+existing service assignments and saved availability instead of replacing them. The primary
+key rule that allows only one service for each employee applies to fresh databases. A
+database created before this change keeps its old form and will still accept a second
+service for an employee. Recreate that database or point setup at a fresh `DB_NAME` before
+you run `npm run db:setup` if you need the database rule. The app still allows only one
+service for each employee in that older database.
 
 ### Review Driver Assist checkout locally
 

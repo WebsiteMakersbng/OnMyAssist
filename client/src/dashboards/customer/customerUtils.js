@@ -326,10 +326,14 @@ export function bookingMatchesQuery(request, q) {
     request.serviceName,
     request.area?.name,
     trip?.pickupAddress,
+    trip?.pickupApartment,
+    trip?.pickupLandmark,
     trip?.destination,
     trip?.riderContact?.name,
     trip?.riderContact?.phone,
     answerValue(request.answers, 'pickup_address'),
+    answerValue(request.answers, 'pickup_apartment'),
+    answerValue(request.answers, 'pickup_landmark'),
     answerValue(request.answers, 'destination'),
     request.employee?.displayName
   ];

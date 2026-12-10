@@ -91,67 +91,98 @@ export function LocationField({ id, value, onChange, describedBy }) {
   );
 }
 
+// The pickup street, apartment, and landmark fields sit together in one
+// compact group instead of each taking a full-width row.
+const PICKUP_KEYS = ['pickup_address', 'pickup_apartment', 'pickup_landmark'];
+
 // Renders the admin-defined request fields for one service.
 export default function ServiceFields({ fields, answers, errors, onChange }) {
-  return (
-    <div className="fields">
-      {fields.map((field) => {
-        const id = `answer-${field.key}`;
-        const value = answers[field.key];
-        const invalid = errors[field.key] ? 'true' : 'false';
-        const common = {
-          id,
-          required: field.required,
-          'aria-invalid': invalid,
-          'aria-describedby': errors[field.key] ? `${id}-error` : undefined
-        };
+  function renderField(field) {
+    const id = `answer-${field.key}`;
+    const value = answers[field.key];
+    const invalid = errors[field.key] ? 'true' : 'false';
+    const common = {
+      id,
+      required: field.required,
+      'aria-invalid': invalid,
+      'aria-describedby': errors[field.key] ? `${id}-error` : undefined
+    };
+    const isPickup = PICKUP_KEYS.includes(field.key);
 
-        let control;
-        if (field.type === 'location') {
-          control = <LocationField id={id} value={value} onChange={(next) => onChange(field.key, next)} />;
-        } else if (field.type === 'textarea') {
-          control = <textarea {...common} value={value || ''} onChange={(event) => onChange(field.key, event.target.value)} />;
-        } else if (field.type === 'select') {
-          control = (
-            <select {...common} value={value || ''} onChange={(event) => onChange(field.key, event.target.value)}>
-              <option value="">Choose…</option>
-              {field.options.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </select>
-          );
-        } else {
-          control = (
-            <input
-              {...common}
-              type={INPUT_TYPES[field.type] || 'text'}
-              min={field.type === 'date' ? today() : undefined}
-              value={value || ''}
-              onChange={(event) => onChange(field.key, event.target.value)}
-            />
-          );
-        }
+    let control;
+    if (field.type === 'location') {
+      control = <LocationField id={id} value={value} onChange={(next) => onChange(field.key, next)} />;
+    } else if (field.type === 'textarea' && !isPickup) {
+      control = <textarea {...common} value={value || ''} onChange={(event) => onChange(field.key, event.target.value)} />;
+    } else if (field.type === 'select' && !isPickup) {
+      control = (
+        <select {...common} value={value || ''} onChange={(event) => onChange(field.key, event.target.value)}>
+          <option value="">Choose…</option>
+          {field.options.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
+      );
+    } else {
+      control = (
+        <input
+          {...common}
+          type={isPickup ? 'text' : INPUT_TYPES[field.type] || 'text'}
+          min={!isPickup && field.type === 'date' ? today() : undefined}
+          value={value || ''}
+          onChange={(event) => onChange(field.key, event.target.value)}
+        />
+      );
+    }
 
-        return (
-          <div
-            className={`field${SHORT_TYPES.includes(field.type) ? ' field--half' : ''}`}
-            key={field.key}
-            data-invalid={invalid}
-          >
-            <label htmlFor={id}>
-              {field.label} {!field.required && <span className="hint">(optional)</span>}
-            </label>
-            {control}
-            {errors[field.key] && (
-              <p className="field__error" id={`${id}-error`}>
-                {errors[field.key]}
-              </p>
-            )}
+    const pickupClass = field.key === 'pickup_address'
+      ? ' field--pickup-street'
+      : isPickup ? ' field--pickup-secondary' : '';
+
+    return (
+      <div
+        className={`field${SHORT_TYPES.includes(field.type) && !isPickup ? ' field--half' : ''}${pickupClass}`}
+        key={field.key}
+        data-invalid={invalid}
+      >
+        <label htmlFor={id}>
+          {field.label} {!field.required && <span className="hint">(optional)</span>}
+        </label>
+        {control}
+        {errors[field.key] && (
+          <p className="field__error" id={`${id}-error`}>
+            {errors[field.key]}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  const items = [];
+  let pickupRendered = false;
+  for (const field of fields) {
+    if (PICKUP_KEYS.includes(field.key)) {
+      if (!pickupRendered) {
+        pickupRendered = true;
+        const pickupFields = PICKUP_KEYS
+          .map((key) => fields.find((entry) => entry.key === key))
+          .filter(Boolean);
+        items.push(
+          <div className="pickup-address-fields" key="pickup-address-fields">
+            {pickupFields.map(renderField)}
           </div>
         );
-      })}
+      }
+    } else {
+      items.push(renderField(field));
+    }
+  }
+
+  return (
+    <div className="fields">
+      {items}
     </div>
   );
 }
