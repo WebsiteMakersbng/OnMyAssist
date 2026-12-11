@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "concurrently -n api,web -c cyan,magenta \"npm run dev --workspace server\" \"npm run dev --workspace client\"",
     "build": "npm run build --workspace client",
+    "postinstall": "npm run build",
     "start": "node app.js",
     "db:setup": "npm run db:setup --workspace server"
   },

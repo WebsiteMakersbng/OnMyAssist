@@ -65,16 +65,21 @@ files directly and cannot run the Express server. For an existing Node.js Web Ap
 
 Set the branch to `main`, the framework preset to **Express**, the runtime to **Node.js**,
 the build version to **20.x** (20.19 or newer), and the package manager to **npm**. Set the
-root directory to `./`, the build command to `npm run build`, and the entry file to `app.js`.
+root directory to `./`, the build command to **None**, and the entry file to `app.js`.
 Enable auto-deployment for `main` on the Web App.
 
 Hostinger assigns a new `hostingersite.com` address when you choose a temporary domain.
 If you need to retain an existing temporary address, confirm whether Hostinger can move
 it to the Web App before removing the old site.
 
-The build writes the browser bundle to `client/dist`. Express serves that directory and
-handles direct visits to React Router pages. Keep the whole repository as the app root so
-the server can load both workspaces and `shared/`.
+The root `postinstall` script runs `npm run build` after npm installs dependencies. The
+client declares Vite and its React plugin as regular dependencies so the build also works
+when npm omits development dependencies. The deployment logs should show `postinstall`
+and `vite build` during installation.
+
+Vite writes the browser bundle to `client/dist`. Express serves that directory and handles
+direct visits to React Router pages. Keep the whole repository as the app root so the
+server can load both workspaces and `shared/`.
 
 Under **Environment Variables**, set `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and
 `DB_NAME` from the existing database connection. For MySQL on the same Hostinger plan,

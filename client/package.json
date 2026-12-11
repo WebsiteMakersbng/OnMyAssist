@@ -9,14 +9,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@vitejs/plugin-react": "^5.0.0",
     "leaflet": "^1.9.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-easy-crop": "^6.2.5",
-    "react-router-dom": "^7.18.7"
-  },
-  "devDependencies": {
-    "@vitejs/plugin-react": "^5.0.0",
+    "react-router-dom": "^7.18.7",
     "vite": "^7.0.0"
   }
 }
