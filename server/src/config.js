@@ -1,4 +1,10 @@
-import 'dotenv/config';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+
+dotenv.config({
+  path: [fileURLToPath(new URL('../.env', import.meta.url)), '.env'],
+  quiet: true
+});
 
 const required = ['DB_HOST', 'DB_USER', 'DB_NAME'];
 
@@ -8,9 +14,11 @@ for (const key of required) {
   }
 }
 
+const env = process.env.NODE_ENV || 'development';
+
 export const config = {
-  env: process.env.NODE_ENV || 'development',
-  port: Number(process.env.PORT || 4000),
+  env,
+  port: Number(process.env.PORT || (env === 'production' ? 3000 : 4000)),
   trustedProxies: (process.env.TRUSTED_PROXY_IPS || '').split(',').map((entry) => entry.trim()).filter(Boolean),
   corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:5180')
     .split(',')

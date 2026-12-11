@@ -2,6 +2,7 @@
   "name": "onmyassist",
   "version": "2.0.0",
   "private": true,
+  "main": "app.js",
   "description": "OnMyAssist marketing site — vetted drivers, bodyguards, and home help.",
   "workspaces": [
     "server",
@@ -10,8 +11,11 @@
   "scripts": {
     "dev": "concurrently -n api,web -c cyan,magenta \"npm run dev --workspace server\" \"npm run dev --workspace client\"",
     "build": "npm run build --workspace client",
-    "start": "npm run start --workspace server",
+    "start": "node app.js",
     "db:setup": "npm run db:setup --workspace server"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
   },
   "devDependencies": {
     "concurrently": "^9.2.0"

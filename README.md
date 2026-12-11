@@ -50,8 +50,34 @@ Vite proxies `/api` to Express. For a single production server:
 
 ```bash
 npm run build
-NODE_ENV=production npm start   # http://localhost:4000 serves the API and the built site
+NODE_ENV=production npm start
 ```
+
+Express serves the built site and API on the configured `PORT`, which defaults to `3000`
+in production and `4000` in development. The example `server/.env` sets `4000`.
+
+## Deploy on Hostinger
+
+In hPanel, open **Websites → Manage site → Redeploy → Edit** under build settings.
+Use a **Node.js Web App** connected to this GitHub repository. Set the branch to `main`, the
+framework preset to **Express**, the runtime to **Node.js**, the build version to **20.x**
+(20.19 or newer), and the package manager to **npm**. Set the root directory to `./`,
+the build command to `npm run build`, and the entry file to `app.js`.
+
+The build writes the browser bundle to `client/dist`. Express serves that directory and
+handles direct visits to React Router pages. Keep the whole repository as the app root so
+the server can load both workspaces and `shared/`.
+
+Under **Environment Variables**, set `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and
+`DB_NAME` from the existing database connection. For MySQL on the same Hostinger plan,
+use `127.0.0.1` and `3306` with the full hPanel database and user names. Set `CORS_ORIGIN`
+to the public HTTPS origin, without a trailing slash. Keep the existing feature variables
+for booking, payments, and LocationIQ where those features are enabled. The browser variable
+`VITE_LOCATIONIQ_TILE_TOKEN` is read during the build.
+
+After deployment, check that `/`, `/book`, and `/api/health` return HTTP 200, and that
+`/api/services` returns the configured catalog from MySQL. `/api/health` checks the Express
+process. `/api/services` also checks the database connection and catalog.
 
 ## Database
 
