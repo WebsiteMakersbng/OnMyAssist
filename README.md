@@ -58,11 +58,19 @@ in production and `4000` in development. The example `server/.env` sets `4000`.
 
 ## Deploy on Hostinger
 
-In hPanel, open **Websites → Manage site → Redeploy → Edit** under build settings.
-Use a **Node.js Web App** connected to this GitHub repository. Set the branch to `main`, the
-framework preset to **Express**, the runtime to **Node.js**, the build version to **20.x**
-(20.19 or newer), and the package manager to **npm**. Set the root directory to `./`,
-the build command to `npm run build`, and the entry file to `app.js`.
+In hPanel, choose **Websites → Create site → Web App → Import your Git repository**
+and select this repository. The Git integration for PHP/HTML sites publishes the source
+files directly and cannot run the Express server. For an existing Node.js Web App, open
+**Websites → Manage site → Redeploy → Edit** to change its build settings.
+
+Set the branch to `main`, the framework preset to **Express**, the runtime to **Node.js**,
+the build version to **20.x** (20.19 or newer), and the package manager to **npm**. Set the
+root directory to `./`, the build command to `npm run build`, and the entry file to `app.js`.
+Enable auto-deployment for `main` on the Web App.
+
+Hostinger assigns a new `hostingersite.com` address when you choose a temporary domain.
+If you need to retain an existing temporary address, confirm whether Hostinger can move
+it to the Web App before removing the old site.
 
 The build writes the browser bundle to `client/dist`. Express serves that directory and
 handles direct visits to React Router pages. Keep the whole repository as the app root so
