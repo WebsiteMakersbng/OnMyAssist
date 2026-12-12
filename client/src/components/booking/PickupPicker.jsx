@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n.js';
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../../api.js';
 import { normalizePin } from './driverDraft.js';
@@ -5,10 +6,10 @@ import PickupCredit from './PickupCredit.jsx';
 import './pickup.css';
 
 const MAP_TOKEN = import.meta.env.VITE_LOCATIONIQ_TILE_TOKEN?.trim();
-const NO_RESULTS = 'No places found. Try another search or enter your address manually.';
-const LOOKUP_ERROR = 'Pickup lookup is unavailable. You can enter your pickup manually.';
+const NO_RESULTS = t('pickup.noPlaces');
 
 function MapPanel(props) {
+  useLocale();
   const [Map, setMap] = useState(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -21,9 +22,9 @@ function MapPanel(props) {
     return () => { active = false; };
   }, []);
   if (!MAP_TOKEN || failed) {
-    return <p className="alert" role="status">The map is unavailable. You can search or enter coordinates below.</p>;
+    return <p className="alert" role="status">{t('pickup.mapUnavailable')}</p>;
   }
-  if (!Map) return <p className="hint" role="status">Loading pickup map…</p>;
+  if (!Map) return <p className="hint" role="status">{t('pickup.loadingMap')}</p>;
   return <Map token={MAP_TOKEN} {...props} />;
 }
 
@@ -40,7 +41,7 @@ function useLookup(operation, payload) {
         if (!controller.signal.aborted) setResponse({ payload, data });
       } catch (error) {
         if (!controller.signal.aborted) {
-          setResponse({ payload, error: error.status === 429 ? error.message : LOOKUP_ERROR });
+          setResponse({ payload, error: error.status === 429 ? error.message : t('pickup.lookupUnavailable') });
         }
       }
     }, 350);
@@ -53,6 +54,7 @@ function useLookup(operation, payload) {
 }
 
 export default function PickupPicker({ mode, serviceId, areaId, address, pin, onClose, onConfirm, id, ref }) {
+  useLocale();
   const inputId = useId();
   const searchRef = useRef(null);
   const latitudeRef = useRef(null);
@@ -116,21 +118,21 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
   function locate() {
     cancelLocation();
     if (!navigator.geolocation) {
-      setLocationStatus('Your browser could not share your location. Search or enter coordinates.');
+      setLocationStatus(t('pickup.browserLocationFailed'));
       return;
     }
     const request = locateRequest.current;
-    setLocationStatus('Finding your location…');
+    setLocationStatus(t('pickup.findingLocation'));
     navigator.geolocation.getCurrentPosition(({ coords: fix }) => {
       if (request !== locateRequest.current) return;
       const point = adjustPoint({ lat: fix.latitude, lng: fix.longitude }, fix.accuracy);
       if (point) setMapCenter(point);
-      else setLocationStatus('Your location could not be found. Search or enter coordinates.');
+      else setLocationStatus(t('pickup.locationNotFound'));
     }, (error) => {
       if (request !== locateRequest.current) return;
       setLocationStatus(error.code === 1
-        ? 'Location permission was denied. Search or enter coordinates.'
-        : 'Your location could not be found. Search or enter coordinates.');
+        ? t('pickup.locationDeniedShort')
+        : t('pickup.locationNotFound'));
     }, { timeout: 10000 });
   }
 
@@ -187,8 +189,8 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
   function confirm() {
     const cleanAddress = candidateAddress.trim();
     const point = normalizePin(coords);
-    const addressError = !cleanAddress || cleanAddress.length > 500 ? 'Enter a pickup address up to 500 characters.' : '';
-    const pointError = !point ? 'Choose a point or enter a latitude from −90 to 90 and a longitude from −180 to 180.' : '';
+    const addressError = !cleanAddress || cleanAddress.length > 500 ? t('pickup.addressTooLong') : '';
+    const pointError = !point ? t('pickup.coordinatesRange') : '';
     if (addressError || pointError) {
       setValidation({ address: addressError, point: pointError });
       return;
@@ -209,11 +211,11 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
         onClose();
       }}
     >
-      <h3 id={`${inputId}-title`}>{mode === 'map' ? 'Choose pickup on map' : 'Enter pickup coordinates'}</h3>
+      <h3 id={`${inputId}-title`}>{mode === 'map' ? t('booking.choosePickupMap') : t('pickup.enterPickupCoordinates')}</h3>
       {mode === 'map' && (
         <>
           <div className="field pickup-search">
-            <label htmlFor={`${inputId}-search`}>Search Hyderabad addresses and landmarks</label>
+            <label htmlFor={`${inputId}-search`}>{t('pickup.searchPlaceholder')}</label>
             <input
               ref={searchRef}
               id={`${inputId}-search`}
@@ -229,7 +231,7 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
               onChange={(event) => { setQuery(event.target.value); setSearchOpen(true); }}
             />
             {hasResults && (
-              <ul className="pickup-results" id={`${inputId}-results`} role="listbox" aria-label="Pickup search results">
+              <ul className="pickup-results" id={`${inputId}-results`} role="listbox" aria-label={t('pickup.searchResults')}>
                 {results.map((place, index) => (
                   <li
                     key={index}
@@ -246,8 +248,8 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
               </ul>
             )}
             <p className="hint pickup-status" role="status">
-              {lookup?.loading ? 'Searching…' : lookup?.error || (lookup?.data && (
-                results.length ? `${results.length} results. Use arrow keys to browse and Enter to choose.` : NO_RESULTS
+              {lookup?.loading ? t('pickup.searching') : lookup?.error || (lookup?.data && (
+                results.length ? `${results.length} ${t('pickup.resultsHelp')}` : NO_RESULTS
               ))}
             </p>
             <PickupCredit />
@@ -255,16 +257,16 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
 
           <MapPanel point={mapPoint} center={mapCenter} onPoint={adjustPoint} />
           {!manual && <div className="pickup-actions">
-            <button type="button" className="btn btn--ghost" onClick={() => setManual(true)}>Enter coordinates</button>
+            <button type="button" className="btn btn--ghost" onClick={() => setManual(true)}>{t('booking.enterCoordinates')}</button>
           </div>}
           <p className="hint pickup-status" role="status">
-            {locationStatus || (accuracy != null ? `Location accuracy about ${accuracy} m.` : '')}
+            {locationStatus || (accuracy != null ? `${t('pickup.accuracyPrefix')} ${accuracy} m.` : '')}
           </p>
         </>
       )}
 
       <div className="field">
-        <label htmlFor={`${inputId}-address`}>Pickup address to confirm</label>
+        <label htmlFor={`${inputId}-address`}>{t('pickup.addressToConfirm')}</label>
         <textarea
           id={`${inputId}-address`}
           maxLength={500}
@@ -284,8 +286,8 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
       {mode === 'map' && (
         <>
           <p className="hint pickup-status" role="status">
-            {suggestion ? `Suggested address · ${suggestion}` : reverse?.loading ? 'Finding a nearby address…'
-              : reverse?.error || (reverse?.data && 'No nearby address found. You can enter the address manually.')}
+            {suggestion ? `${t('pickup.suggestedAddress')} · ${suggestion}` : reverse?.loading ? t('pickup.findingAddress')
+              : reverse?.error || (reverse?.data && t('pickup.noNearbyAddress'))}
           </p>
           {suggestion && (
             <div className="pickup-actions">
@@ -295,7 +297,7 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
                 setReversePayload(null);
                 setValidation((previous) => ({ ...previous, address: undefined }));
                 document.getElementById(`${inputId}-address`)?.focus();
-              }}>Use suggested address</button>
+              }}>{t('pickup.useSuggestedAddress')}</button>
               <PickupCredit />
             </div>
           )}
@@ -304,7 +306,7 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
 
       {manual ? (
         <div className="fields">
-          {[['lat', 'Latitude'], ['lng', 'Longitude']].map(([key, label]) => (
+          {[['lat', t('field.latitude')], ['lng', t('field.longitude')]].map(([key, label]) => (
             <div className="field field--half" key={key}>
               <label htmlFor={`${inputId}-${key}`}>{label}</label>
               <input
@@ -322,14 +324,14 @@ export default function PickupPicker({ mode, serviceId, areaId, address, pin, on
         </div>
       ) : (
         <p className="hint" role="status">
-          {mapPoint ? `Candidate pin · ${mapPoint.lat.toFixed(6)}, ${mapPoint.lng.toFixed(6)}` : 'Choose a pickup point to confirm.'}
+          {mapPoint ? `${t('pickup.candidatePinShort')} · ${mapPoint.lat.toFixed(6)}, ${mapPoint.lng.toFixed(6)}` : t('pickup.choosePointToConfirm')}
         </p>
       )}
 
       {validation.point && <p id={`${inputId}-point-error`} className="field__error" role="alert">{validation.point}</p>}
       <div className="pickup-actions">
-        <button type="button" className="btn" onClick={confirm}>Confirm pickup</button>
-        <button type="button" className="btn btn--ghost" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn" onClick={confirm}>{t('booking.confirmPickup')}</button>
+        <button type="button" className="btn btn--ghost" onClick={onClose}>{t('common.cancel')}</button>
       </div>
     </section>
   );

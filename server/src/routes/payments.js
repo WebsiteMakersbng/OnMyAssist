@@ -3,40 +3,23 @@ import { razorpayTestConfig } from '../checkout-terms.js';
 import { recordCollection } from '../driver-payment-state.js';
 import { checkOnlinePayment, processRazorpayEvent, verifyStaffRefund } from '../driver-payments.js';
 import { providerId, validSignature } from '../razorpay.js';
+import { limitPerMinute } from '../rate-limit.js';
 import { loadRequest } from '../requests.js';
+import { requireAdminRole } from '../middleware.js';
+import { notifyRefundState } from '../notifications.js';
 
 export const WEBHOOK_PATH = '/api/payments/razorpay/webhook';
 
-function limitPerMinute(limit, keyOf) {
-  const counters = new Map();
-  let minute;
-  return (req, res, next) => {
-    const currentMinute = Math.floor(Date.now() / 60_000);
-    if (minute !== currentMinute) {
-      minute = currentMinute;
-      counters.clear();
-    }
-    const key = keyOf(req);
-    const count = (counters.get(key) ?? 0) + 1;
-    if (count > limit) {
-      return res.set('Retry-After', String(60 - (Math.floor(Date.now() / 1000) % 60)))
-        .status(429).json({ error: 'Too many payment requests. Try again in a moment.' });
-    }
-    counters.set(key, count);
-    return next();
-  };
-}
-
 const paymentPath = /^\/api\/(?:admin|customer)\/requests\/[^/]+\/payment\//i;
-const perIp = limitPerMinute(90, (req) => req.ip);
+const perIp = limitPerMinute(90, (req) => req.ip, 'Too many payment requests. Try again in a moment.');
 export const isPaymentRequest = (req) => paymentPath.test(req.path);
 
 export function limitPaymentRequests(req, res, next) {
   return isPaymentRequest(req) ? perIp(req, res, next) : next();
 }
 
-const perUser = limitPerMinute(30, (req) => `${req.user.role}:${req.user.id}`);
-const invalidWebhook = limitPerMinute(30, (req) => req.ip);
+const perUser = limitPerMinute(30, (req) => `${req.user.role}:${req.user.id}`, 'Too many payment requests. Try again in a moment.');
+const invalidWebhook = limitPerMinute(30, (req) => req.ip, 'Too many payment requests. Try again in a moment.');
 const dispatch = { history: true, payments: true, dispatch: true };
 
 export function mountRazorpayWebhook(app) {
@@ -66,8 +49,8 @@ export function mountRazorpayWebhook(app) {
   });
 }
 
-function action(router, endpoint, handler) {
-  router.post(`/requests/:id/payment/${endpoint}`, perUser, async (req, res, next) => {
+function action(router, endpoint, handler, ...guards) {
+  router.post(`/requests/:id/payment/${endpoint}`, ...guards, perUser, async (req, res, next) => {
     if (!/^\d+$/.test(req.params.id) || Number(req.params.id) < 1 || Number(req.params.id) > 0xffffffff) {
       return res.status(404).json({ error: 'Booking not found.' });
     }
@@ -85,12 +68,17 @@ export function mountCustomerPayments(router) {
   action(router, 'verify', (req, id) => checkOnlinePayment(id, req.user.id, { confirmation: req.body }));
 }
 
+// AUD-038: dispatch payment actions (verify/collection/refund) are
+// finance-owned; super passes, readonly mutations are refused.
+const financeOnly = requireAdminRole('finance');
+
 export function mountDispatchPayments(router) {
   action(router, 'verify', async (req, id) => {
     const result = await checkOnlinePayment(id, null);
     if (result.httpStatus === 404) return result;
+    try { await notifyRefundState(id); } catch { /* best-effort (AUD-004) */ }
     return { ...result, request: await loadRequest(id, dispatch) };
-  });
+  }, financeOnly);
   action(router, 'collection', async (req, id) => {
     const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim() : '';
     if (!reference || [...reference].length > 120) return { httpStatus: 400, error: 'Enter a collection reference of 1 to 120 characters.' };
@@ -98,12 +86,13 @@ export function mountDispatchPayments(router) {
     if (recorded === null) return { httpStatus: 404, error: 'Booking not found.' };
     if (!recorded) return { httpStatus: 409, error: 'Collection is available for completed trips with offline payment due.' };
     return { request: await loadRequest(id, dispatch) };
-  });
+  }, financeOnly);
   action(router, 'refund', async (req, id) => {
     const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim() : '';
     if (!providerId(reference, 'rfnd_')) return { httpStatus: 400, error: 'Enter a Razorpay refund reference.' };
     const result = await verifyStaffRefund(id, reference, req.user.id);
     if (result.httpStatus) return result;
+    try { await notifyRefundState(id); } catch { /* best-effort (AUD-004) */ }
     return { ...result, request: await loadRequest(id, dispatch) };
-  });
+  }, financeOnly);
 }

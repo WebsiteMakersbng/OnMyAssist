@@ -1,10 +1,9 @@
+import { t, useLocale } from '../i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth/AuthContext.jsx';
-import { DEMO_ACCOUNTS } from '../auth/demoAccounts.js';
-import { customerCreateErrors } from '../../../shared/account.mjs';
-
-const EMPTY_CREATE = { name: '', mobile: '', email: '', password: '' };
+import { demoFormForRole } from '../auth/demoAccounts.js';
+import RegisterForm from './RegisterForm.jsx';
 
 function firstError(details) {
   return details ? Object.values(details)[0] : '';
@@ -14,11 +13,14 @@ function firstError(details) {
 // booking form and closing it leaves for Services; otherwise it appears before a
 // request is sent and closing it keeps the filled form.
 export default function LoginDialog({ serviceName, onSignedIn, onClose, mode = 'send' }) {
+  useLocale();
   const ref = useRef(null);
   const { user, signIn } = useAuth();
   const [view, setView] = useState('signIn');
-  const [form, setForm] = useState(() => ({ ...DEMO_ACCOUNTS.customer }));
-  const [create, setCreate] = useState(EMPTY_CREATE);
+  const [form, setForm] = useState(() => demoFormForRole('customer'));
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [resetForm, setResetForm] = useState({ token: '', newPassword: '', confirm: '' });
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [details, setDetails] = useState(null);
   const [pending, setPending] = useState(false);
@@ -36,11 +38,14 @@ export default function LoginDialog({ serviceName, onSignedIn, onClose, mode = '
 
   useEffect(() => {
     if (!ref.current) return;
-    const field = ref.current.querySelector(
-      creating ? '#dialog-name' : '#dialog-identifier'
-    );
-    field?.focus();
-  }, [creating]);
+    const selectors = {
+      create: '#dialog-name',
+      forgot: '#dialog-forgot-identifier',
+      reset: '#dialog-reset-token',
+      signIn: '#dialog-identifier'
+    };
+    ref.current.querySelector(selectors[view] || '#dialog-identifier')?.focus();
+  }, [view]);
 
   function clearFieldError(key) {
     setDetails((current) => {
@@ -54,11 +59,6 @@ export default function LoginDialog({ serviceName, onSignedIn, onClose, mode = '
   const update = (field) => (event) => {
     setForm((current) => ({ ...current, [field]: event.target.value }));
     clearFieldError(field === 'username' ? 'identifier' : field);
-  };
-
-  const updateCreate = (field) => (event) => {
-    setCreate((current) => ({ ...current, [field]: event.target.value }));
-    clearFieldError(field);
   };
 
   function showFailure(submitError) {
@@ -94,30 +94,64 @@ export default function LoginDialog({ serviceName, onSignedIn, onClose, mode = '
     }
   }
 
-  async function handleCreate(event) {
+  // Registration result applies only while this dialog is still open and the
+  // session captured at submit time has not been replaced by another tab.
+  function handleRegistered(result, ownerAtStart) {
+    if (closed.current) return;
+    if ((account.current?.id ?? null) !== ownerAtStart) return;
+    applySession(result);
+  }
+
+  // AUD-032: register answers alike for new and taken identifiers, with no
+  // session. Send the visitor to sign in with the generic message.
+  function handleAccepted(result, ownerAtStart) {
+    if (closed.current) return;
+    if ((account.current?.id ?? null) !== ownerAtStart) return;
+    setView('signIn');
+    setError('');
+    setNotice(result?.message || t('loginDialog.accountCreatedNotice'));
+  }
+
+  async function handleForgot(event) {
     event.preventDefault();
-    const { details: fieldErrors } = customerCreateErrors(create);
-    if (Object.keys(fieldErrors).length) {
-      setError(firstError(fieldErrors));
-      setDetails(fieldErrors);
-      return;
-    }
-    const ownerAtStart = account.current?.id ?? null;
     setPending(true);
     setError('');
-    setDetails(null);
+    setNotice('');
     try {
-      const result = await api('/auth/register', {
+      const result = await api('/auth/forgot-password', {
         method: 'POST',
-        body: JSON.stringify(create)
+        body: JSON.stringify({ identifier: forgotIdentifier })
       });
-      if (closed.current) return;
-      // Another session became active while we waited: never replace it.
-      if ((account.current?.id ?? null) !== ownerAtStart) return;
-      applySession(result);
+      setNotice(result?.message || t('loginDialog.resetSentNotice'));
     } catch (submitError) {
-      if (closed.current) return;
-      showFailure(submitError);
+      setError(submitError.message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function handleReset(event) {
+    event.preventDefault();
+    setPending(true);
+    setError('');
+    setNotice('');
+    if (resetForm.newPassword !== resetForm.confirm) {
+      setError(t('loginDialog.passwordsDoNotMatch'));
+      setPending(false);
+      return;
+    }
+    try {
+      await api('/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify({ token: resetForm.token, newPassword: resetForm.newPassword })
+      });
+      setResetForm({ token: '', newPassword: '', confirm: '' });
+      setView('signIn');
+      setNotice(t('loginDialog.passwordUpdated'));
+    } catch (submitError) {
+      setError(submitError.details ? Object.values(submitError.details)[0] : submitError.message);
+    } finally {
+      setPending(false);
     }
   }
 
@@ -129,6 +163,7 @@ export default function LoginDialog({ serviceName, onSignedIn, onClose, mode = '
   function switchView(next) {
     setView(next);
     setError('');
+    setNotice('');
     setDetails(null);
     setPending(false);
   }
@@ -148,28 +183,39 @@ export default function LoginDialog({ serviceName, onSignedIn, onClose, mode = '
         close();
       }}
     >
-      <button type="button" className="dialog__close" onClick={close} aria-label={entry ? 'Close and go to Services' : 'Close'}>
+      <button type="button" className="dialog__close" onClick={close} aria-label={entry ? t('loginDialog.closeGoServices') : t('common.close')}>
         ✕
       </button>
       <h2 id="login-dialog-title">
         {creating
-          ? 'Sign up'
-          : entry ? 'Sign in to book' : 'Sign in to send your request'}
+          ? t('login.signUp')
+          : view === 'forgot' ? t('loginDialog.forgotPasswordTitle')
+            : view === 'reset' ? t('login.resetPassword')
+              : entry ? t('loginDialog.signInToBook') : t('loginDialog.signInToSend')}
       </h2>
       <p className="muted">
         {creating
-          ? 'Create your customer account to keep this booking and find it again later.'
-          : entry
-            ? 'Your bookings and saved contacts follow your customer account. Sign in to continue where you left off.'
-            : `Your ${serviceName} details are saved on this page. They are sent as soon as you sign in.`}
+          ? t('loginDialog.createAccountText')
+          : view === 'forgot'
+            ? t('loginDialog.forgotText')
+            : view === 'reset'
+              ? t('loginDialog.resetText')
+              : entry
+                ? t('loginDialog.savedText')
+                : `${t('loginDialog.yourWord')} ${serviceName} ${t('loginDialog.detailsSavedSuffix')}`}
       </p>
       {!creating && user && user.role !== 'customer' && (
         <p className="dialog__note">
           You are signed in as {user.role}. Bookings need a customer account.
         </p>
       )}
+      {notice && (
+        <p className="alert" role="status">
+          {notice}
+        </p>
+      )}
 
-      {!creating && (
+      {view === 'signIn' && (
         <form onSubmit={handleSignIn}>
           {error && (
             <p className="alert" role="alert">
@@ -177,7 +223,7 @@ export default function LoginDialog({ serviceName, onSignedIn, onClose, mode = '
             </p>
           )}
           <div className="field" {...fieldProps('identifier')}>
-            <label htmlFor="dialog-identifier">Mobile, email, or username</label>
+            <label htmlFor="dialog-identifier">{t('login.mobileEmailUsername')}</label>
             <input
               id="dialog-identifier"
               autoComplete="username"
@@ -192,7 +238,7 @@ export default function LoginDialog({ serviceName, onSignedIn, onClose, mode = '
             )}
           </div>
           <div className="field" {...fieldProps('password')}>
-            <label htmlFor="dialog-password">Password</label>
+            <label htmlFor="dialog-password">{t('login.password')}</label>
             <input
               id="dialog-password"
               type="password"
@@ -208,95 +254,106 @@ export default function LoginDialog({ serviceName, onSignedIn, onClose, mode = '
             )}
           </div>
           <button type="submit" className="btn btn--block btn--large" disabled={pending}>
-            {pending ? 'Signing in…' : entry ? 'Sign in' : 'Sign in and send request'}
+            {pending ? t('login.signingIn') : entry ? t('common.signIn') : t('loginDialog.signInAndSend')}
           </button>
           {entry && (
             <button type="button" className="text-link dialog__switch" onClick={() => switchView('create')} disabled={pending}>
-              Sign up
+              {t('login.signUp')}
             </button>
           )}
+          <button type="button" className="text-link dialog__switch" onClick={() => switchView('forgot')} disabled={pending}>
+            {t('login.forgotPassword')}
+          </button>
         </form>
       )}
 
-      {creating && (
-        <form onSubmit={handleCreate}>
+      {view === 'forgot' && (
+        <form onSubmit={handleForgot}>
           {error && (
             <p className="alert" role="alert">
               {error}
             </p>
           )}
-          <div className="field" {...fieldProps('name')}>
-            <label htmlFor="dialog-name">Full name</label>
+          <div className="field">
+            <label htmlFor="dialog-forgot-identifier">{t('login.mobileEmailUsername')}</label>
             <input
-              id="dialog-name"
-              autoComplete="name"
-              maxLength={120}
-              value={create.name}
-              onChange={updateCreate('name')}
-              aria-invalid={Boolean(fieldError('name'))}
-              aria-describedby={fieldError('name') ? 'dialog-name-error' : undefined}
+              id="dialog-forgot-identifier"
+              autoComplete="username"
+              value={forgotIdentifier}
+              onChange={(event) => setForgotIdentifier(event.target.value)}
               required
             />
-            {fieldError('name') && <p className="field__error" id="dialog-name-error">{fieldError('name')}</p>}
           </div>
-          <div className="field" {...fieldProps('mobile')}>
-            <label htmlFor="dialog-mobile">Mobile number</label>
+          <button type="submit" className="btn btn--block btn--large" disabled={pending}>
+            {pending ? t('booking.sending') : t('login.sendResetCode')}
+          </button>
+          <button type="button" className="text-link dialog__switch" onClick={() => switchView('reset')} disabled={pending}>
+            {t('login.enterResetCode')}
+          </button>
+          <button type="button" className="text-link dialog__switch" onClick={() => switchView('signIn')} disabled={pending}>
+            {t('login.backToSignIn')}
+          </button>
+        </form>
+      )}
+
+      {view === 'reset' && (
+        <form onSubmit={handleReset}>
+          {error && (
+            <p className="alert" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="field">
+            <label htmlFor="dialog-reset-token">{t('login.resetCode')}</label>
             <input
-              id="dialog-mobile"
-              type="tel"
-              autoComplete="tel"
-              maxLength={20}
-              value={create.mobile}
-              onChange={updateCreate('mobile')}
-              aria-invalid={Boolean(fieldError('mobile'))}
-              aria-describedby={fieldError('mobile') ? 'dialog-mobile-error' : undefined}
+              id="dialog-reset-token"
+              autoComplete="one-time-code"
+              value={resetForm.token}
+              onChange={(event) => setResetForm((current) => ({ ...current, token: event.target.value }))}
               required
             />
-            {fieldError('mobile') && (
-              <p className="field__error" id="dialog-mobile-error">{fieldError('mobile')}</p>
-            )}
           </div>
-          <div className="field" {...fieldProps('email')}>
-            <label htmlFor="dialog-email">Email (optional)</label>
+          <div className="field">
+            <label htmlFor="dialog-reset-new-password">{t('login.newPassword')}</label>
             <input
-              id="dialog-email"
-              type="email"
-              autoComplete="email"
-              maxLength={190}
-              value={create.email}
-              onChange={updateCreate('email')}
-              aria-invalid={Boolean(fieldError('email'))}
-              aria-describedby={fieldError('email') ? 'dialog-email-error' : undefined}
-            />
-            {fieldError('email') && <p className="field__error" id="dialog-email-error">{fieldError('email')}</p>}
-          </div>
-          <div className="field" {...fieldProps('password')}>
-            <label htmlFor="dialog-new-password">Password</label>
-            <input
-              id="dialog-new-password"
+              id="dialog-reset-new-password"
               type="password"
               autoComplete="new-password"
               minLength={8}
               maxLength={64}
-              value={create.password}
-              onChange={updateCreate('password')}
-              aria-invalid={Boolean(fieldError('password'))}
-              aria-describedby={fieldError('password') ? 'dialog-new-password-error' : 'dialog-new-password-hint'}
+              value={resetForm.newPassword}
+              onChange={(event) => setResetForm((current) => ({ ...current, newPassword: event.target.value }))}
               required
             />
-            {fieldError('password') ? (
-              <p className="field__error" id="dialog-new-password-error">{fieldError('password')}</p>
-            ) : (
-              <p className="hint" id="dialog-new-password-hint">Use at least 8 characters.</p>
-            )}
+          </div>
+          <div className="field">
+            <label htmlFor="dialog-reset-confirm">{t('login.confirmPassword')}</label>
+            <input
+              id="dialog-reset-confirm"
+              type="password"
+              autoComplete="new-password"
+              value={resetForm.confirm}
+              onChange={(event) => setResetForm((current) => ({ ...current, confirm: event.target.value }))}
+              required
+            />
           </div>
           <button type="submit" className="btn btn--block btn--large" disabled={pending}>
-            {pending ? 'Signing up…' : 'Sign up'}
+            {pending ? t('login.resetting') : t('login.resetPassword')}
           </button>
           <button type="button" className="text-link dialog__switch" onClick={() => switchView('signIn')} disabled={pending}>
-            Back to sign in
+            {t('login.backToSignIn')}
           </button>
         </form>
+      )}
+
+      {creating && (
+        <RegisterForm
+          idPrefix="dialog"
+          currentOwnerId={user?.id ?? null}
+          onRegistered={handleRegistered}
+          onAccepted={handleAccepted}
+          onBack={() => switchView('signIn')}
+        />
       )}
     </dialog>
   );

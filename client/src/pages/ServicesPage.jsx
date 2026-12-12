@@ -1,18 +1,22 @@
 import { useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { formatDuration, formatQuantity, formatRate } from '../api.js';
+import { formatDuration, formatQuantity, formatRate, paymentTimingLabel } from '../api.js';
 import { useAreas } from '../useAreas.js';
 import { useServices } from '../useServices.js';
 import { ArrowRight, Calendar, Check, Pin, Shield } from '../components/Icons.jsx';
+import GalaxyButton from '../components/GalaxyButton.jsx';
 import './public-pages.css';
+import { t, useLocale } from '../i18n.js';
 
 const STEPS = [
-  ['Check the rate', 'See the booking length and what’s included before sending a request.'],
-  ['Share your plans', 'Tell us where and when you need help, then review and send your request.'],
-  ['Get confirmation', 'A coordinator checks the details. You can follow the request in your dashboard.']
+  { get title() { return t('services.step1Title'); }, get description() { return t('services.step1Text'); } },
+  { get title() { return t('services.step2Title'); }, get description() { return t('services.step2Text'); } },
+  { get title() { return t('services.step3Title'); }, get description() { return t('services.step3Text'); } }
 ];
 
 function ServiceCard({ service }) {
+  useLocale();
+  const paused = service.bookable === false;
   return (
     <li>
       <article className="catalog-card" id={service.slug}>
@@ -21,26 +25,48 @@ function ServiceCard({ service }) {
           <p className="catalog-card__category">{service.category}</p>
           <h3>{service.name}</h3>
           <p className="catalog-card__tagline">{service.tagline}</p>
-          <div className="catalog-card__rate">
-            <strong>{formatRate(service.rateAmount)}</strong> / {service.rateUnit}
-            <span>{service.bookingQuantity
-              ? `${formatQuantity(service.bookingQuantity.min, service.rateUnit)} minimum`
-              : `${formatDuration(service.durationMinutes)} booking length`}
-            </span>
-          </div>
-          <details className="catalog-card__details">
-            <summary>What’s included</summary>
-            <p>{service.description}</p>
-            {service.includes.length > 0 && (
-              <ul>
-                {service.includes.map((item) => <li key={item}><Check /> {item}</li>)}
-              </ul>
-            )}
-            <p><strong>Payment</strong> · {service.paymentTiming}</p>
-          </details>
-          <Link className="catalog-card__book" to={`/book?service=${encodeURIComponent(service.slug)}`} aria-label={`Book ${service.name}`}>
-            Book service <ArrowRight size={16} />
-          </Link>
+          {paused ? (
+            <>
+              <p className="catalog-card__waitlist" role="status">
+                {t('services.comingSoonWaitlist')}
+              </p>
+              <details className="catalog-card__details">
+                <summary>{t('services.whatsIncluded')}</summary>
+                <p>{service.description}</p>
+                {service.includes.length > 0 && (
+                  <ul>
+                    {service.includes.map((item) => <li key={item}><Check /> {item}</li>)}
+                  </ul>
+                )}
+              </details>
+              <Link className="btn btn--press catalog-card__book" to={`/contact?service=${encodeURIComponent(service.slug)}`} aria-label={`${t('services.notifyMeAbout')} ${service.name}`}>
+                {t('services.notifyMe')} <ArrowRight size={16} />
+              </Link>
+            </>
+          ) : (
+            <>
+              <div className="catalog-card__rate">
+                <strong>{formatRate(service.rateAmount)}</strong> / {service.rateUnit}
+                <span>{service.bookingQuantity
+                  ? `${formatQuantity(service.bookingQuantity.min, service.rateUnit)} ${t('services.minimum')}`
+                  : `${formatDuration(service.durationMinutes)} ${t('services.bookingLength')}`}
+                </span>
+              </div>
+              <details className="catalog-card__details">
+                <summary>{t('services.whatsIncluded')}</summary>
+                <p>{service.description}</p>
+                {service.includes.length > 0 && (
+                  <ul>
+                    {service.includes.map((item) => <li key={item}><Check /> {item}</li>)}
+                  </ul>
+                )}
+                <p><strong>{t('services.payment')}</strong> · {paymentTimingLabel(service.paymentTiming)}</p>
+              </details>
+              <Link className="btn btn--press catalog-card__book" to={`/book?service=${encodeURIComponent(service.slug)}`} aria-label={`${t('common.book')} ${service.name}`}>
+                {t('services.bookService')} <ArrowRight size={16} />
+              </Link>
+            </>
+          )}
         </div>
       </article>
     </li>
@@ -48,6 +74,7 @@ function ServiceCard({ service }) {
 }
 
 export default function ServicesPage() {
+  useLocale();
   const { services, state } = useServices();
   const { areas } = useAreas();
   const { hash } = useLocation();
@@ -72,60 +99,65 @@ export default function ServicesPage() {
         <div className="shell">
           <header className="catalog-hero">
             <div className="catalog-hero__copy">
-              <p className="catalog-hero__badge"><Pin size={15} /> Serving Hyderabad</p>
-              <h1>A vetted driver for your own car.</h1>
-              <p className="catalog-hero__description">See what Driver Assist includes, then send a booking request in a few steps.</p>
-              {services.length > 0 && (
-                <form className="catalog-booking" aria-label="Start a booking" onSubmit={startBooking}>
+              <p className="catalog-hero__badge"><Pin size={15} /> {t('services.servingHyderabadHeading')}</p>
+              <h1>{t('services.vettedDriverHeading')}</h1>
+              <p className="catalog-hero__description">{t('services.vettedDriverText')}</p>
+              {services.some((service) => service.bookable !== false) && (
+                <form className="catalog-booking" aria-label={t('services.startABooking')} onSubmit={startBooking}>
                   <label>
-                    Service
-                    <select name="service" defaultValue={services[0].slug}>
-                      {services.map((service) => <option key={service.slug} value={service.slug}>{service.name}</option>)}
+                    {t('contact.serviceLabel')}
+                    <select name="service" defaultValue={services.find((service) => service.bookable !== false)?.slug}>
+                      {services.filter((service) => service.bookable !== false).map((service) => <option key={service.slug} value={service.slug}>{service.name}</option>)}
                     </select>
                   </label>
                   <label>
-                    Area
+                    {t('services.area')}
                     <select name="area" defaultValue="">
-                      <option value="">Choose an area</option>
+                      <option value="">{t('services.chooseArea')}</option>
                       {areas.map((area) => <option key={area.id} value={area.id}>{area.name}</option>)}
                     </select>
                   </label>
-                  <button className="btn" type="submit">Start booking <ArrowRight /></button>
+                  <GalaxyButton type="submit">{t('services.startBooking')} <ArrowRight /></GalaxyButton>
                 </form>
               )}
-              <a className="catalog-hero__browse" href="#browse-services">See what’s included <ArrowRight size={15} /></a>
+              <a className="catalog-hero__browse" href="#browse-services">{t('services.seeWhatsIncluded')} <ArrowRight size={15} /></a>
             </div>
 
             <div className="catalog-hero__media">
-              <img src="/images/hero-driver.jpg" alt="View from inside a car as a driver holds the steering wheel" width="1200" height="800" fetchPriority="high" />
+              <img src="/images/hero-driver.jpg" alt={t('services.heroAlt')} width="1200" height="800" fetchPriority="high" />
               <div className="catalog-hero__notes">
-                <div><Calendar size={19} /><strong>Start with your schedule</strong><span>Pick a date and time in your request.</span></div>
-                <Link to="/about#vetting"><Shield size={19} /><strong>Vetted professionals</strong><span>See how we check our team <ArrowRight size={14} /></span></Link>
+                <div><Calendar size={19} /><strong>{t('services.startWithSchedule')}</strong><span>{t('services.startWithScheduleText')}</span></div>
+                <Link to="/about#vetting"><Shield size={19} /><strong>{t('services.vettedProfessionals')}</strong><span>{t('services.seeHowWeCheck')} <ArrowRight size={14} /></span></Link>
               </div>
             </div>
           </header>
+        </div>
+      </div>
 
+      <section className="catalog-browse-band">
+        <div className="shell">
           <section className="catalog-browse" id="browse-services" aria-labelledby="catalog-title">
             <div className="catalog-heading">
-              <h2 id="catalog-title">Driver Assist details</h2>
-              <p>See the rate and what your booking covers.</p>
+              <h2 id="catalog-title">{t('services.driverAssistDetails')}</h2>
+              <p>{t('services.rateCoversText')}</p>
             </div>
-            {state === 'loading' && <p className="loading-note" role="status">Loading services…</p>}
+            {state === 'loading' && <p className="loading-note" role="status">{t('home.loadingServices')}</p>}
             {state === 'error' && (
-              <p className="loading-note" role="alert">The service list did not load. Refresh the page or <Link to="/contact" className="text-link">contact the office</Link>.</p>
+              <p className="loading-note" role="alert">{t('home.servicesLoadErrorShort')} <Link to="/contact" className="text-link">{t('home.contactOffice')}</Link>.</p>
             )}
-            {state === 'ready' && services.length === 0 && <p className="loading-note">No services are listed right now.</p>}
+            {state === 'ready' && services.length === 0 && <p className="loading-note">{t('services.noneListed')}</p>}
             {services.length > 0 && (
               <ul className="catalog-grid">{services.map((service) => <ServiceCard key={service.slug} service={service} />)}</ul>
             )}
           </section>
         </div>
-      </div>
+      </section>
 
-      <section className="catalog-process shell" aria-labelledby="catalog-process-title">
-        <div className="catalog-heading"><h2 id="catalog-process-title">How booking works</h2></div>
+      <section className="catalog-process" aria-labelledby="catalog-process-title">
+        <div className="shell">
+        <div className="catalog-heading"><h2 id="catalog-process-title">{t('services.howBookingWorks')}</h2></div>
         <ol className="catalog-steps">
-          {STEPS.map(([title, description], index) => (
+          {STEPS.map(({ title, description }, index) => (
             <li key={title}>
               <span className="catalog-step" aria-hidden="true">{index + 1}</span>
               <h3>{title}</h3>
@@ -137,16 +169,17 @@ export default function ServicesPage() {
         <div className="catalog-trust">
           <div>
             <Shield size={26} />
-            <h2>Know who you’re booking</h2>
-            <p>Our Hyderabad team meets applicants and reviews their documents before offering them work.</p>
-            <Link to="/about#vetting">How vetting works <ArrowRight size={16} /></Link>
+            <h2>{t('services.knowWhoBooking')}</h2>
+            <p>{t('services.knowWhoBookingText')}</p>
+            <Link to="/about#vetting">{t('mkt.howVettingWorks')} <ArrowRight size={16} /></Link>
           </div>
           <ul>
-            <li><Check size={18} /> In-person interviews</li>
-            <li><Check size={18} /> Document checks</li>
-            <li><Check size={18} /> Supervised trial jobs</li>
-            <li><Check size={18} /> A coordinator for every booking</li>
+            <li><Check size={18} /> {t('services.inPersonInterviews')}</li>
+            <li><Check size={18} /> {t('services.documentChecks')}</li>
+            <li><Check size={18} /> {t('services.supervisedTrialJobs')}</li>
+            <li><Check size={18} /> {t('services.coordinatorEveryBooking')}</li>
           </ul>
+        </div>
         </div>
       </section>
     </div>

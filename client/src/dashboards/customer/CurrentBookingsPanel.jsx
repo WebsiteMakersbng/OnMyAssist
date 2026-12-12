@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n.js';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Close, Search, Sliders } from '../../components/Icons.jsx';
 import CustomerBookingCard from './CustomerBookingCard.jsx';
@@ -19,8 +20,10 @@ export default function CurrentBookingsPanel({
   submitted,
   initialError,
   onRetry,
-  payment
+  payment,
+  token
 }) {
+  useLocale();
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -56,11 +59,11 @@ export default function CurrentBookingsPanel({
     <section className="dash-section customer-subpage" aria-busy={!displayed && !initialError}>
       {submitted && (
         <div className="success customer-submitted" role="status">
-          <h2>{submitted.paymentMethod ? 'Booking saved' : 'Request sent'}</h2>
+          <h2>{submitted.paymentMethod ? t('currentBookings.bookingSaved') : t('currentBookings.requestSent')}</h2>
           <p>
             {submitted.paymentMethod === 'online'
-              ? 'You can check or complete your payment in the booking below.'
-              : `A coordinator will confirm your ${submitted.serviceName.toLowerCase()} booking.`}
+              ? t('currentBookings.savedText')
+              : `${t('currentBookings.confirmPrefix')} ${submitted.serviceName.toLowerCase()} ${t('currentBookings.bookingWord')}`}
           </p>
           <span className="success__ref">Reference {submitted.reference}</span>
         </div>
@@ -68,12 +71,12 @@ export default function CurrentBookingsPanel({
 
       <div className="admin-panel__head">
         <div>
-          <h2>Active requests</h2>
-          <p>Bookings awaiting confirmation, payment, or completion</p>
+          <h2>{t('currentBookings.title')}</h2>
+          <p>{t('currentBookings.subtitle')}</p>
         </div>
         {filters.hasActiveFilters && (
           <button type="button" className="btn btn--ghost btn--small" onClick={resetFilters}>
-            Reset filters
+            {t('common.resetFilters')}
           </button>
         )}
       </div>
@@ -81,31 +84,31 @@ export default function CurrentBookingsPanel({
       {!displayed && initialError && (
         <div className="dashboard-feedback">
           <p className="alert" role="alert">{initialError}</p>
-          <button type="button" className="btn btn--ghost btn--small" onClick={onRetry}>Try again</button>
+          <button type="button" className="btn btn--ghost btn--small" onClick={onRetry}>{t('common.tryAgain')}</button>
         </div>
       )}
 
       {!displayed && !initialError && (
-        <p className="loading-note" role="status">Loading your current bookings…</p>
+        <p className="loading-note" role="status">{t('currentBookings.loading')}</p>
       )}
 
       {displayed && (
         <>
           <div className="dispatch-tools customer-toolbar">
             <label>
-              Search current bookings
+              {t('currentBookings.searchLabel')}
               <span className="customer-search-wrap">
                 <Search size={16} />
                 <input
                   type="search"
                   value={filters.qRaw}
-                  placeholder="Reference, address, rider, or driver"
+                  placeholder={t('currentBookings.searchPlaceholder')}
                   onChange={(event) => changeParam('q', event.target.value.trim() ? event.target.value : '')}
                 />
               </span>
             </label>
             <label>
-              Payment status
+              {t('currentBookings.paymentStatus')}
               <select
                 value={filters.payment}
                 onChange={(event) => changeParam('payment', event.target.value)}
@@ -120,14 +123,14 @@ export default function CurrentBookingsPanel({
           {filters.month && (
             <div className="customer-month-pill" role="status">
               <Sliders size={15} />
-              <span>Month: <strong>{formatMonthOptionLabel(filters.month)}</strong></span>
+              <span>{t('common.monthColon')} <strong>{formatMonthOptionLabel(filters.month)}</strong></span>
               <button
                 type="button"
                 className="chip"
                 onClick={() => changeParam('month', '')}
-                aria-label={`Clear ${formatMonthOptionLabel(filters.month)} month filter`}
+                aria-label={`${t('currentBookings.clearWord')} ${formatMonthOptionLabel(filters.month)} ${t('currentBookings.monthFilterTail')}`}
               >
-                <Close size={14} /> Clear month
+                <Close size={14} /> {t('common.clearMonth')}
               </button>
               {finishedInMonth > 0 && (
                 <Link to={`/dashboard/customer/history?month=${filters.month}`} className="admin-panel__link">
@@ -137,10 +140,10 @@ export default function CurrentBookingsPanel({
             </div>
           )}
 
-          <div className="filter-chips customer-chips" role="group" aria-label="Filter current bookings by status">
+          <div className="filter-chips customer-chips" role="group" aria-label={t('currentBookings.statusFilterLabel')}>
             {['all', ...CURRENT_STATUSES].map((status) => {
               const activeChip = (filters.status || 'all') === status;
-              const label = status === 'all' ? 'All' : STATUS_LABELS[status];
+              const label = status === 'all' ? t('common.all') : STATUS_LABELS[status];
               return (
                 <button
                   key={status}
@@ -159,20 +162,20 @@ export default function CurrentBookingsPanel({
 
           {active.length === 0 ? (
             <div className="customer-empty-card">
-              <p className="dashboard-empty">You have no active bookings right now.</p>
-              <Link to="/book" className="btn btn--small">Book a service <ArrowRight size={15} /></Link>
+              <p className="dashboard-empty">{t('currentBookings.emptyText')}</p>
+              <Link to="/book" className="btn btn--small">{t('customerShell.bookAService')} <ArrowRight size={15} /></Link>
             </div>
           ) : visible.length === 0 ? (
             <div className="customer-empty-card">
-              <p className="dashboard-empty">No current bookings match these filters.</p>
+              <p className="dashboard-empty">{t('currentBookings.noMatch')}</p>
               <button type="button" className="btn btn--ghost btn--small" onClick={resetFilters}>
-                Reset filters
+                {t('common.resetFilters')}
               </button>
             </div>
           ) : (
             <ul className="customer-bookings">
               {visible.map((request) => (
-                <CustomerBookingCard key={request.id} request={request} payment={payment} />
+                <CustomerBookingCard key={request.id} request={request} payment={payment} token={token} onChanged={onRetry} />
               ))}
             </ul>
           )}

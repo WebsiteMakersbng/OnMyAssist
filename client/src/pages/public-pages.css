@@ -1,5 +1,5 @@
 .catalog-top {
-  background: var(--bg-soft);
+  background: var(--section-warm);
 }
 
 .catalog-hero {
@@ -126,12 +126,13 @@
 }
 
 .catalog-hero__notes a {
-  background: var(--ink);
-  color: var(--text-invert);
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: var(--ink);
 }
 
 .catalog-hero__notes a span {
-  color: var(--text-invert-muted);
+  color: var(--text-muted);
 }
 
 .catalog-hero__notes a span svg {
@@ -146,6 +147,12 @@
 .catalog-browse,
 .catalog-card {
   scroll-margin-top: calc(var(--header-h) + 16px);
+}
+
+/* Services page bands alternate warm ivory, white, then warm ivory. */
+.catalog-browse-band {
+  padding-top: clamp(36px, 6vw, 70px);
+  background: #ffffff;
 }
 
 .catalog-browse {
@@ -168,7 +175,9 @@
 
 .catalog-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  /* auto-fill (not auto-fit) keeps empty tracks, so a single service
+     takes one card column instead of stretching across the full row. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 16px;
   align-items: start;
 }
@@ -270,6 +279,7 @@
 
 .catalog-process {
   padding-block: clamp(36px, 6vw, 68px);
+  background: var(--section-warm);
 }
 
 .catalog-steps {
@@ -283,6 +293,7 @@
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 14px;
+  background: #ffffff;
 }
 
 .catalog-step {
@@ -307,9 +318,10 @@
   align-items: center;
   gap: 22px;
   padding: clamp(20px, 4vw, 44px);
+  border: 1px solid var(--line);
   border-radius: 20px;
-  background: var(--ink);
-  color: var(--text-invert);
+  background: #ffffff;
+  color: var(--ink);
 }
 
 .catalog-trust h2 {
@@ -318,12 +330,12 @@
 
 .catalog-trust p {
   max-width: 42ch;
-  color: var(--text-invert-muted);
+  color: var(--text-muted);
 }
 
 .catalog-trust a {
   margin-top: 12px;
-  color: var(--text-invert);
+  color: var(--accent);
 }
 
 .catalog-trust ul {
@@ -336,17 +348,18 @@
   align-items: center;
   gap: 10px;
   padding: 8px 11px;
+  border: 1px solid var(--line);
   border-radius: 9px;
-  background: var(--line-invert);
+  background: #ffffff;
   font-size: 0.875rem;
 }
 
 .catalog-trust svg {
   flex: none;
-  color: var(--amber);
+  color: var(--amber-text);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 56.25rem) {
   .catalog-hero {
     grid-template-columns: 1fr;
   }
@@ -357,13 +370,13 @@
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 40rem) {
   .catalog-hero__description {
     display: none;
   }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 35rem) {
   .catalog-booking {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -382,33 +395,67 @@
   scroll-margin-top: calc(var(--header-h) + 16px);
 }
 
-.contact-hero {
-  padding-bottom: clamp(38px, 6vw, 82px);
-}
-
-.contact-hero__hours {
-  padding: clamp(18px, 3vw, 32px);
-  border-radius: var(--radius-card);
+.contact-page-hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  min-height: clamp(340px, 44svh, 440px);
+  padding-block: calc(var(--header-h) + clamp(40px, 7svh, 72px)) clamp(48px, 7svh, 72px);
+  overflow: hidden;
   background: var(--ink);
   color: var(--text-invert);
-  box-shadow: var(--shadow-lg);
+  text-align: center;
 }
 
-.contact-hero__hours svg {
-  color: var(--amber);
+.contact-page-hero__image,
+.contact-page-hero::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
-.contact-hero__hours h2 {
-  margin: 6px 0 10px;
-  font-size: var(--step-2);
+.contact-page-hero__image {
+  z-index: -2;
+  object-fit: cover;
+  object-position: center 62%;
 }
 
-.contact-hero__note {
-  padding-top: 10px;
-  margin-top: 10px;
-  border-top: 1px solid var(--line-invert);
+.contact-page-hero::after {
+  content: '';
+  z-index: -1;
+  background: linear-gradient(105deg, rgb(9 62 86 / 87%), rgb(10 34 71 / 82%) 58%, rgb(9 48 72 / 88%));
+}
+
+.contact-page-hero__copy {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
+
+.contact-page-hero h1 {
+  font-size: clamp(2.5rem, 5vw, 3.75rem);
+  line-height: 1.08;
+}
+
+.contact-page-hero__copy > p {
+  max-width: 52ch;
   color: var(--text-invert-muted);
+}
+
+.contact-page-hero__copy > .contact-page-hero__hours {
+  max-width: none;
   font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-invert);
+}
+
+.contact-page-hero__hours svg {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: -2px;
+  color: var(--amber);
 }
 
 .contact-grid {
@@ -446,7 +493,7 @@
   gap: 12px;
   padding: 12px;
   border-radius: var(--radius-control);
-  background: var(--bg-soft);
+  background: var(--section-warm);
 }
 
 .contact-methods .catalog-step {
@@ -472,7 +519,18 @@
 }
 
 .contact-panel--booking {
-  background: var(--amber-wash);
+  background: var(--section-warm);
+}
+
+.contact-panel--booking__icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 14px;
+  border-radius: 11px;
+  background: var(--accent-wash);
+  color: var(--accent);
 }
 
 .contact-panel--booking p {
@@ -480,21 +538,26 @@
   color: var(--text-muted);
 }
 
-.contact-panel--booking a {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
+.contact-panel--booking__cta {
+  margin-top: 18px;
 }
 
-@media (max-width: 720px) {
+.contact-panel--booking__cta svg {
+  transition: transform 0.18s ease-out;
+}
+
+.contact-panel--booking__cta:hover svg {
+  transform: translateX(3px);
+}
+
+@media (max-width: 45rem) {
   .contact-grid {
     grid-template-columns: 1fr;
   }
 }
 
-@media (min-width: 740px) and (max-width: 900px) {
+@media (min-width: 46.25rem) and (max-width: 56.25rem) {
   .catalog-grid {
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   }
 }

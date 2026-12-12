@@ -1,8 +1,12 @@
+import { t, useLocale } from '../../i18n.js';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api.js';
+import EmptyState from '../../components/EmptyState.jsx';
+import LoadingState from '../../components/LoadingState.jsx';
 
 // Manage service areas: list with employee counts, add, delete.
 export default function AreasPanel({ token }) {
+  useLocale();
   const [areas, setAreas] = useState(null);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
@@ -32,20 +36,41 @@ export default function AreasPanel({ token }) {
     }
   }
 
+  function areaCounts(area) {
+    return {
+      employees: area.employees ?? area.employeeCount ?? 0,
+      requests: area.requestCount ?? 0,
+      savedAreas: area.savedAreas ?? 0
+    };
+  }
+
+  function isBlocked(area) {
+    const counts = areaCounts(area);
+    return counts.employees > 0 || counts.requests > 0 || counts.savedAreas > 0;
+  }
+
   async function removeArea(area) {
-    if (!window.confirm(`Delete "${area.name}"? Employees and requests in it will lose their area.`)) return;
+    const counts = areaCounts(area);
+    if (isBlocked(area)) {
+      setError(`"${area.name}" ${t('areas.inUseBy')} ${counts.employees} ${t('areas.driversCountWord')} ${t('areas.andWord')} ${counts.requests} ${t('areas.requestsCountDot')} ${t('areas.subtitle')}`);
+      return;
+    }
+    if (!window.confirm(`${t('common.delete')} "${area.name}"? ${t('areas.deleteConfirmTail')}`)) return;
     setError('');
     try {
       await api(`/admin/areas/${area.id}`, { method: 'DELETE', token });
       setAreas((current) => current.filter((item) => item.id !== area.id));
     } catch (deleteError) {
-      setError(deleteError.message);
+      const counts = deleteError.counts;
+      setError(counts
+        ? `${deleteError.message} (${counts.employees} ${t('areas.driversCountComma')} ${counts.requests} ${t('areas.requestsCountParen')}`
+        : deleteError.message);
     }
   }
 
   return (
     <section className="dash-section">
-      <h2>Coverage areas</h2>
+      <h2>{t('areas.title')}</h2>
 
       {error && (
         <p className="alert" role="alert">
@@ -53,42 +78,58 @@ export default function AreasPanel({ token }) {
         </p>
       )}
 
-      {!areas && !error && <p className="loading-note">Loading areas…</p>}
+      {!areas && !error && <LoadingState label={t('areas.loading')} />}
 
       {areas && (
         <>
+          {areas.length === 0 && (
+            <EmptyState
+              title={t('adminOverview.noCoverageYet')}
+              guidance={t('areas.emptyText')}
+              actionLabel={t('areas.addAnArea')}
+              onAction={() => document.getElementById('area-name')?.focus()}
+            />
+          )}
           <ul className="area-list">
-            {areas.map((area) => (
-              <li key={area.id} className="area-row">
-                <span>
-                  {area.name}{' '}
-                  <span className="muted">
-                    · {area.employeeCount} employee{area.employeeCount === 1 ? '' : 's'}
+            {areas.map((area) => {
+              const counts = areaCounts(area);
+              const blocked = isBlocked(area);
+              return (
+                <li key={area.id} className="area-row">
+                  <span>
+                    {area.name}{' '}
+                    <span className="muted">
+                      · {counts.employees} driver{counts.employees === 1 ? '' : 's'}
+                      {' · '}{counts.requests} request{counts.requests === 1 ? '' : 's'}
+                      {counts.savedAreas > 0 && ` · ${counts.savedAreas} ${counts.savedAreas === 1 ? t('areas.savedAreaWord') : t('areas.savedAreasWord')}`}
+                    </span>
+                    {blocked && <span className="hint"> {t('areas.subtitle')}</span>}
                   </span>
-                </span>
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--small btn--danger"
-                  onClick={() => removeArea(area)}
-                >
-                  Delete
-                </button>
-              </li>
-            ))}
-            {areas.length === 0 && <p className="muted">No areas yet.</p>}
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--small btn--danger"
+                    disabled={blocked}
+                    title={blocked ? t('areas.reassignHint') : undefined}
+                    onClick={() => removeArea(area)}
+                  >
+                    {t('common.delete')}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
           <form className="area-add" onSubmit={addArea}>
             <div className="field area-add__field">
-              <label htmlFor="area-name">New area</label>
+              <label htmlFor="area-name">{t('areas.newArea')}</label>
               <input
                 id="area-name"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder="e.g. Kondapur"
+                placeholder={t('areas.examplePlaceholder')}
               />
             </div>
             <button type="submit" className="btn" disabled={saving || !name.trim()}>
-              {saving ? 'Adding…' : 'Add area'}
+              {saving ? t('correction.addingNote') : t('areas.addArea')}
             </button>
           </form>
         </>

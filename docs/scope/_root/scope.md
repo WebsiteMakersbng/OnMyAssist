@@ -19,7 +19,10 @@ Customers can plan a driver trip from `/book?service=driver-assist&step=where`. 
 | 12 | Booking sign in and saved trip contacts | Next booking release | in-progress |
 | 13 | Booking popup sign up | Next booking release | in-progress |
 | 14 | Remove Discard draft option | Next booking release | in-progress |
+| 18 | Driver Assist booking step order | Next booking release | in-progress |
 | 15 | Customer dashboard redesign | Customer dashboard | in-progress |
+| 16 | Employee dashboard redesign | Employee dashboard | in-progress |
+| 17 | Employee service eligibility | Employee dashboard | done |
 | 3 | Driver Assist booking settings | Earlier work | in-progress |
 | 4 | Trip choices and rider details | Earlier work | in-progress |
 | 5 | Map pickup | Earlier work | in-progress |
@@ -143,7 +146,7 @@ Code in `client/src/pages/BookPage.jsx`, `client/src/components/booking/RiderFie
 
 Add a **Sign up** option inside the booking popup for new customers. Returning customers use **Sign in** with their existing credentials.
 
-**Done when** **Sign up** opens a form in the same popup that requires full name, an Indian mobile number, and password, with email optional. Customers enter their mobile number directly without choosing or entering a country code. After signing up, the customer is signed in and can continue booking. Returning customers sign in with their password and mobile number or email, or with their existing username.
+**Done when** **Sign up** opens a form in the same popup that requires full name, an Indian mobile number, and password, with email optional. Customers enter their mobile number directly without choosing or entering a country code. On both the sign up page and in the booking popup, customers can create an account without requesting or entering a mobile verification code. Registration accepts the mobile number without a verification token. After signing up, the customer is signed in and can continue booking. Returning customers sign in with their password and mobile number or email, or with their existing username.
 
 - [x] Build it: `/develop Booking popup sign up`
   - [x] Add the nullable unique mobile and email sign in columns and generate collision free customer usernames (`AC-5`, `AC-6`).
@@ -151,6 +154,7 @@ Add a **Sign up** option inside the booking popup for new customers. Returning c
   - [x] Add the **Sign up** mode in the booking popup and the shared identifier field on both customer forms (`AC-1`, `AC-2`, `AC-3`, `AC-4`).
   - [x] Verify account isolation, empty contact lists, and no create action under a switched account (`AC-6`, `AC-7`).
 - [x] Update the sign up mobile field for India only: `/develop Booking popup sign up`
+- [x] Remove mobile verification from customer sign up with `/develop Booking popup sign up`
 
 Code in `client/src/components/LoginDialog.jsx`, `client/src/pages/LoginPage.jsx`, `server/src/routes/auth.js`, and `shared/account.mjs`.
 
@@ -170,6 +174,22 @@ Take the **Discard draft** choice off the booking page and remove the code that 
 
 Code in `client/src/pages/BookPage.jsx`.
 
+### 18. Driver Assist booking step order · in-progress
+
+Advance as soon as the customer selects a service card. Give vehicle choices and location their own steps.
+
+**Done when** selecting the Driver Assist card on `/book?service=driver-assist&step=service` opens **Plan your trip** immediately. Step 2 shows the configured car type and transmission type choices. Step 3 is **Location**, where you choose the trip locations. Going back or refreshing keeps your selections, and you can still complete the booking through review.
+
+- [x] Design it (spec). [0013](../../specs/_root/0013-driver-assist-booking-step-order.md)
+- [x] Build it with `/develop Driver Assist booking step order`
+  - [x] Complete the legacy journey with immediate card navigation, a vehicle plan, and a separate Location step (`AC-1`, `AC-2`, `AC-3`, `AC-4`, `AC-5`).
+  - [x] Complete the structured journeys with the current trip controls and validation on their owning pages (`AC-2`, `AC-3`, `AC-4`, `AC-5`).
+  - [x] Verify recovery across older drafts, settings changes, sign in, and checkout in both modes (`AC-1`, `AC-4`, `AC-5`, `AC-6`).
+- [ ] Verify it with `/check verify Driver Assist booking step order`
+- [ ] Test it with `/test Driver Assist booking step order`
+
+Code in `client/src/pages/BookPage.jsx`, `client/src/components/booking/steps.js`, `client/src/components/booking/ServicePicker.jsx`, `client/src/components/booking/VehicleFields.jsx`, `client/src/components/booking/RiderFields.jsx`, `client/src/i18n.js`, and `client/src/styles.css`.
+
 ## Customer dashboard
 
 ### 15. Customer dashboard redesign · in-progress
@@ -187,6 +207,43 @@ Split the single customer dashboard into an overview with three redirect cards a
 - [ ] Test it: `/test Customer dashboard redesign`
 
 Code in `client/src/dashboards/CustomerDashboard.jsx`, `client/src/dashboards/customer/`, `client/src/dashboards/admin.css`, `client/src/auth/AuthContext.jsx`, `client/src/components/booking/useTripContacts.js`, `client/src/pages/DashboardPage.jsx`, `client/src/pages/BookPage.jsx`, `client/src/App.jsx`, `server/src/trip-contacts.js`, `server/src/routes/customer.js`, `server/sql/schema.sql`, and `server/scripts/setup.js`.
+
+## Employee dashboard
+
+### 16. Employee dashboard redesign · in-progress
+
+Apply the customer dashboard split to the driver dashboard: an overview with four redirect cards and summary charts, paired with dedicated sub dashboard pages for New offers, Current jobs, Availability, and Job history, each with search and filters.
+
+**Done when:** the main employee dashboard displays four cards that redirect to individual pages for New offers, Current jobs, Availability, and Job history, alongside an assignment outcome donut chart and a monthly activity bar chart built from existing assignment data. Each job sub dashboard page includes search and filter options so drivers can organize and find items easily.
+
+- [x] Design it (spec): [0011](../../specs/_root/0011-employee-dashboard-redesign.md)
+- [x] Build it: employee subpage routing and navigation shell, job card split, overview cards and charts, offers/current/history subpages with search and filters, and the parent owned availability hook (`AC-1` to `AC-8`), with no server changes.
+- [x] Verify it: drove the seeded driver account (`employee`) in the browser on 2026-12-09 through the overview banner deep link, donut and month drilldowns, offers search and reset, current and history chips, legacy hash and `/dashboard/driver` redirects, unknown section redirect, availability toggle (restored), and mobile layout.
+- [x] Test it: pure helper coverage in `server/tests/employee-dashboard.test.mjs` (`node --test server/tests/employee-dashboard.test.mjs`): outcome mapping, donut and monthly chart aggregation, strict URL parsing, search fields, pre-status chip counts, month options, and hash reconciliation.
+
+Code in `client/src/dashboards/EmployeeDashboard.jsx`, `client/src/dashboards/employee/`, `client/src/dashboards/EmployeeAvailability.jsx`, `client/src/dashboards/employee.css`, `client/src/pages/DashboardPage.jsx`, and `client/src/App.jsx`.
+
+### 17. Employee service eligibility · done
+
+Assign each employee one service type so they receive offers only for that type.
+
+**Done when** each employee has exactly one service type, dispatch can offer jobs only to employees whose type matches the job, and the server refuses any attempt to accept an offer for a different type, including an older offer. For example, a Driver Assist employee can receive and accept Driver Assist jobs, and the server refuses their attempt to accept a Home Help job.
+
+- [x] Design it (spec): [0012](../../specs/_root/0012-employee-service-eligibility.md)
+- [x] Build it: `/develop Employee service eligibility`
+  - [x] Require one service in employee setup and seed the demo accounts (`AC-1`, `AC-4`).
+  - [x] Match the employee service when dispatch offers a job (`AC-2`).
+  - [x] Show and accept only matching pending offers (`AC-3`).
+- [x] Verify it: `/check verify Employee service eligibility`
+  - Verified on isolated MariaDB 11.8 databases and built servers across all four acceptance criteria: Chromium browser flows (`EmployeesPanel` single select and field validation, `Home Help (current)` fallback, pending offer guard, queue return, availability persistence, Driver Assist booking, dispatch, and offer acceptance) plus 49 API/DB checks (`PRIMARY KEY (employee_id)` duplicate rejection, `POST`/`PUT` `serviceIds` validation, Home Help and null-service dispatch `409`, mismatched pending offer exclusion and `409` accept guard, `setup.js` rerun idempotency, and `checkout-demo.js` compatibility). Fixed an `ER_CHECKREAD` (`1020`) snapshot-isolation `500` on concurrent edit-vs-dispatch in [requests.js](../../../server/src/requests.js) and verified 40/40 assign-vs-edit, 15/15 accept-vs-edit, and 15/15 availability-vs-edit race rounds with zero `500`s and zero invariant violations.
+- [x] Test it: `/test Employee service eligibility`
+  - Durable coverage in `server/tests/employee-service-eligibility.test.mjs` (19 tests; `npm test --workspace server`, needs an isolated MySQL via `OMA_TEST_DB_*`, defaults to `127.0.0.1:3399`): the `employee_id` primary key, single service create and edit validation with the pending offer guard, dispatch matching with mismatched assign refusal, pending offer filtering before the list limit and the accept guard, demo setup seeding with rerun preservation, and deterministic lock order tests plus concurrent edit, assign, and accept race rounds with zero `500`s. The React employee form rendering stays covered by the runtime verification above because the client has no DOM test runner.
+- [x] Review it (fresh model): `/check review Employee service eligibility`
+  - Reviewed by a fresh model against the builder's: Approve with nits, no blockers or majors, three minors recorded in [2026-12-09-main.md](../../reviews/2026-12-09-main.md).
+- [x] Document it: `/document pr` & release note
+  - Release note in [employee-service-eligibility.md](../../releases/employee-service-eligibility.md). Database setup in [README.md](../../../README.md) records demo service seeding and the fresh database step. PR title drafted as "Require one service per employee for dispatch and offers".
+
+Code in `client/src/dashboards/admin/EmployeesPanel.jsx`, `server/src/routes/admin.js`, `server/src/routes/employee.js`, `server/src/requests.js`, `server/sql/schema.sql`, and `server/scripts/setup.js`.
 
 ## Earlier work
 

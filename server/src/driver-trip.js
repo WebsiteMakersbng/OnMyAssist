@@ -21,6 +21,21 @@ export function validateDriverTrip(input, choices, booker, phone, errors, now = 
     return trimmed;
   }
 
+  function optionalText(key, value, limit, message) {
+    if (value === undefined || value === '') return undefined;
+    if (typeof value !== 'string') {
+      error(key, message);
+      return undefined;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.length > limit) {
+      error(key, message);
+      return undefined;
+    }
+    return trimmed;
+  }
+
   function localDateTime(key, value) {
     if (!isTripDate(value?.date)) error(`${key}.date`, 'Pick a valid date.');
     if (!isTripTime(value?.time)) error(`${key}.time`, 'Enter a valid time.');
@@ -32,7 +47,31 @@ export function validateDriverTrip(input, choices, booker, phone, errors, now = 
   // The form times are in Hyderabad, which uses UTC+05:30.
   const utc = (local) => new Date(`${local}:00+05:30`).toISOString();
   trip.pickupAddress = text('pickupAddress', input?.pickupAddress, 500, 'a pickup address');
+  const pickupApartment = optionalText(
+    'pickupApartment', input?.pickupApartment, 255,
+    'Enter an apartment / home name and floor of 1 to 255 characters.'
+  );
+  if (pickupApartment !== undefined) trip.pickupApartment = pickupApartment;
+  const pickupLandmark = optionalText(
+    'pickupLandmark', input?.pickupLandmark, 255,
+    'Enter a landmark of 1 to 255 characters.'
+  );
+  if (pickupLandmark !== undefined) trip.pickupLandmark = pickupLandmark;
   trip.destination = text('destination', input?.destination, 500, 'a destination');
+
+  // Optional approximate distance (AUD-027): a display-only estimate aid,
+  // snapshotted with the trip. The charged distance is always the actual.
+  const rawDistance = input?.approxDistanceKm;
+  if (rawDistance !== undefined && rawDistance !== '') {
+    const km = typeof rawDistance === 'number'
+      ? rawDistance
+      : typeof rawDistance === 'string' && rawDistance.trim() !== '' ? Number(rawDistance) : NaN;
+    if (!Number.isFinite(km) || km <= 0 || km > 10000) {
+      error('approxDistanceKm', 'Enter an approximate distance above 0 and up to 10,000 km, or leave it blank.');
+    } else {
+      trip.approxDistanceKm = Math.round(km * 100) / 100;
+    }
+  }
 
   let pickup;
   if (choices.timing?.id === 'schedule') {

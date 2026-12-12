@@ -1,9 +1,11 @@
+import { t, useLocale } from '../../i18n.js';
 import { Link } from 'react-router-dom';
 import { Alert, ArrowRight, Check, Inbox, Users } from '../../components/Icons.jsx';
 import { MonthlyActivityChart, StatusDonutChart } from './OverviewCharts.jsx';
 import { initialsOf, summarizeOverview } from './customerUtils.js';
 
 function ErrorMetricCard({ icon: Icon, label, message, onRetry, tone }) {
+  useLocale();
   return (
     <article className={`admin-metric customer-bento customer-bento--${tone || 'current'} customer-metric-error`}>
       <div className="customer-bento__top">
@@ -11,7 +13,7 @@ function ErrorMetricCard({ icon: Icon, label, message, onRetry, tone }) {
         <p className="customer-bento__label">{label}</p>
       </div>
       <p className="customer-metric-error__msg" role="alert">{message}</p>
-      <button type="button" className="btn btn--ghost btn--small" onClick={onRetry}>Try again</button>
+      <button type="button" className="btn btn--ghost btn--small" onClick={onRetry}>{t('common.tryAgain')}</button>
     </article>
   );
 }
@@ -26,6 +28,7 @@ function OverviewRedirectCard({
   pills,
   extra
 }) {
+  useLocale();
   return (
     <Link to={to} className={`admin-metric customer-bento customer-bento--${tone}`}>
       <div className="customer-bento__top">
@@ -58,6 +61,7 @@ export default function CustomerOverview({
   contactsErrorMessage,
   onRetryContacts
 }) {
+  useLocale();
   const summary = summarizeOverview(requests, contacts);
   const pendingPayments = summary.pendingPayments;
   const firstPending = pendingPayments[0] ?? null;
@@ -70,20 +74,20 @@ export default function CustomerOverview({
   return (
     <div className="admin-overview customer-overview">
       {requests !== null && firstPending && (
-        <section className="customer-payment-banner" role="region" aria-label="Pending online payment">
+        <section className="customer-payment-banner" role="region" aria-label={t('overview.pendingPayment')}>
           <div className="customer-payment-banner__copy">
             <span className="customer-payment-banner__icon" aria-hidden="true"><Alert size={18} /></span>
             <div>
               <strong>
                 {pendingPayments.length === 1
-                  ? `Online payment pending for ${firstPending.serviceName} (${firstPending.reference})`
-                  : `${pendingPayments.length} active bookings awaiting online payment`}
+                  ? `${t('overview.pendingForPrefix')} ${firstPending.serviceName} (${firstPending.reference})`
+                  : `${pendingPayments.length} ${t('overview.awaitingPaymentTail')}`}
               </strong>
-              <p>Complete payment now so our team can confirm and assign your booking.</p>
+              <p>{t('overview.completePaymentText')}</p>
             </div>
           </div>
           <Link to={`/dashboard/customer/current#booking-${firstPending.id}`} className="btn btn--small customer-banner-cta">
-            Complete payment <ArrowRight size={15} />
+            {t('overview.completePayment')} <ArrowRight size={15} />
           </Link>
         </section>
       )}
@@ -92,13 +96,13 @@ export default function CustomerOverview({
         id="booking-summary"
         tabIndex={-1}
         className="admin-metrics dashboard-metrics--three"
-        aria-label="Booking summary"
+        aria-label={t('overview.bookingSummary')}
         aria-busy={requestsLoading || contactsLoading}
       >
         {requestsInitialError ? (
           <ErrorMetricCard
             icon={Inbox}
-            label="Current bookings"
+            label={t('nav.currentBookings')}
             message={requestsInitialError}
             onRetry={onRetryRequests}
             tone="current"
@@ -107,7 +111,7 @@ export default function CustomerOverview({
           <OverviewRedirectCard
             to="/dashboard/customer/current"
             icon={Inbox}
-            label="Current bookings"
+            label={t('nav.currentBookings')}
             value={requestsLoading ? null : summary.currentCount}
             tone="current"
             badge={!requestsLoading && summary.awaitingPaymentCount > 0 ? (
@@ -116,7 +120,7 @@ export default function CustomerOverview({
               </span>
             ) : null}
             pills={requestsLoading ? (
-              <small className="customer-bento__loading">Loading current bookings…</small>
+              <small className="customer-bento__loading">{t('overview.loadingCurrent')}</small>
             ) : (
               <div className="customer-bento__pills">
                 <span className="customer-kpi-pill customer-kpi-pill--info">
@@ -133,7 +137,7 @@ export default function CustomerOverview({
         {requestsInitialError ? (
           <ErrorMetricCard
             icon={Check}
-            label="Booking history"
+            label={t('nav.bookingHistory')}
             message={requestsInitialError}
             onRetry={onRetryRequests}
             tone="history"
@@ -142,7 +146,7 @@ export default function CustomerOverview({
           <OverviewRedirectCard
             to="/dashboard/customer/history"
             icon={Check}
-            label="Booking history"
+            label={t('nav.bookingHistory')}
             value={requestsLoading ? null : summary.historyCount}
             tone="history"
             badge={!requestsLoading && completionShare != null ? (
@@ -151,7 +155,7 @@ export default function CustomerOverview({
               </span>
             ) : null}
             pills={requestsLoading ? (
-              <small className="customer-bento__loading">Loading past bookings…</small>
+              <small className="customer-bento__loading">{t('overview.loadingPast')}</small>
             ) : (
               <div className="customer-bento__pills">
                 <span className="customer-kpi-pill customer-kpi-pill--success">
@@ -168,8 +172,8 @@ export default function CustomerOverview({
         {contactsInitialError ? (
           <ErrorMetricCard
             icon={Users}
-            label="Saved trip contacts"
-            message={contactsErrorMessage || 'Could not load your saved trip contacts.'}
+            label={t('nav.savedContacts')}
+            message={contactsErrorMessage || t('contacts.loadFailed')}
             onRetry={onRetryContacts}
             tone="contacts"
           />
@@ -177,7 +181,7 @@ export default function CustomerOverview({
           <OverviewRedirectCard
             to="/dashboard/customer/contacts"
             icon={Users}
-            label="Saved trip contacts"
+            label={t('nav.savedContacts')}
             value={contactsLoading ? null : summary.contactsCount}
             tone="contacts"
             extra={!contactsLoading && previewContacts.length > 0 ? (
@@ -191,17 +195,17 @@ export default function CustomerOverview({
               </div>
             ) : null}
             pills={contactsLoading ? (
-              <small className="customer-bento__loading">Loading saved contacts…</small>
+              <small className="customer-bento__loading">{t('overview.loadingContacts')}</small>
             ) : summary.contactsCount === 0 ? (
               <div className="customer-bento__pills">
-                <span className="customer-kpi-pill customer-kpi-pill--gold">Add a contact for faster booking</span>
+                <span className="customer-kpi-pill customer-kpi-pill--gold">{t('overview.addContactFast')}</span>
               </div>
             ) : (
               <div className="customer-bento__pills">
                 <span className="customer-kpi-pill customer-kpi-pill--gold">
                   {summary.distinctCitiesCount} {summary.distinctCitiesCount === 1 ? 'city' : 'cities'}
                 </span>
-                <span className="customer-kpi-pill">Quick select ready</span>
+                <span className="customer-kpi-pill">{t('overview.quickSelectReady')}</span>
               </div>
             )}
           />

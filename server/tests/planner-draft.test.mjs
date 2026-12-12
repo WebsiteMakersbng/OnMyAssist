@@ -4,9 +4,14 @@
 
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { buildSteps, clearDraft, readDraft, restoreDraftFor, saveDraft } from '../../client/src/components/booking/steps.js';
+import {
+  buildSteps, clearDraft, convertLegacyReached, firstBlockingStep, legacyReachedFor, ownsError,
+  readDraft, restoreDraftFor, saveDraft
+} from '../../client/src/components/booking/steps.js';
 import { syncDriverDraft, tripPayload } from '../../client/src/components/booking/driverDraft.js';
 import { RIDER_CONTACT as RIDER_KIND_CONTACT, RIDER_SELF, validateRider } from '../../client/src/components/booking/riderDraft.js';
+import { structuredTripFields } from '../../shared/driver-trip.mjs';
+import { validateDriverTrip } from '../src/driver-trip.js';
 
 const vehicleOptions = {
   revision: 1,
@@ -19,7 +24,9 @@ const formFields = [
   { key: 'service_date', label: 'Date', type: 'date', required: true },
   { key: 'start_time', label: 'Start time', type: 'time', required: true },
   { key: 'pickup_location', label: 'Pickup location', type: 'location', required: true },
-  { key: 'pickup_address', label: 'Pickup address', type: 'textarea', required: true },
+  { key: 'pickup_address', label: 'Pickup / street address', type: 'text', required: true },
+  { key: 'pickup_apartment', label: 'Apartment / home name and floor', type: 'text', required: false },
+  { key: 'pickup_landmark', label: 'Landmark', type: 'text', required: false },
   { key: 'destination', label: 'Destination', type: 'text', required: false },
   { key: 'transmission', label: 'Your car', type: 'select', required: true, options: ['Manual', 'Automatic'] }
 ];
@@ -33,50 +40,70 @@ const structuredService = () => ({
 
 const areas = [{ id: 1, name: 'Test Area' }];
 
-it('AC-1: structured mode turns the Location step into Plan your trip and drops the legacy trip fields', () => {
+it('AC-1/AC-2 (0013): structured mode puts Plan your trip before Location and drops legacy trip fields', () => {
   const steps = buildSteps(structuredService(), areas);
-  assert.deepEqual(steps.map(({ id }) => id), ['service', 'where', 'details', 'review']);
+  assert.deepEqual(steps.map(({ id }) => id), ['service', 'plan', 'where', 'details', 'review']);
 
-  const where = steps[1];
-  assert.equal(where.title, 'Location', 'the progress and Review edit labels stay Location');
-  assert.equal(where.heading, 'Plan your trip');
+  const plan = steps[1];
+  assert.equal(plan.title, 'Plan your trip');
+  assert.equal(plan.heading, 'Plan your trip');
+  assert.equal(plan.asksVehicle, true);
+  assert.equal(plan.asksTrip, false);
+  assert.equal(plan.asksArea, false);
+  assert.deepEqual(plan.fields, []);
+
+  const where = steps[2];
+  assert.equal(where.title, 'Location');
+  assert.equal(where.heading, 'Where should we come?');
   assert.equal(where.asksTrip, true);
-  assert.equal(where.asksVehicle, true);
+  assert.equal(where.asksVehicle, false);
   assert.equal(where.asksArea, true);
   assert.deepEqual(where.fields, [], 'the planner owns the pickup and destination input');
   assert.deepEqual(where.keys, ['areaId']);
 
-  const details = steps[2];
+  const details = steps[3];
   assert.deepEqual(details.fields.map(({ key, label }) => ({ key, label })), [
     { key: 'transmission', label: 'Your car' }
   ]);
 });
 
-it('AC-1: a booking length keeps the Duration page between the planner and details', () => {
+it('AC-1/AC-2 (0013): a booking length keeps the Duration page between Location and Details', () => {
   const steps = buildSteps({ ...structuredService(), bookingQuantity: { min: 2, max: 12 } }, areas);
-  assert.deepEqual(steps.map(({ id }) => id), ['service', 'where', 'when', 'details', 'review']);
-  const duration = steps[2];
+  assert.deepEqual(steps.map(({ id }) => id), ['service', 'plan', 'where', 'when', 'details', 'review']);
+  const duration = steps[3];
   assert.equal(duration.title, 'Duration');
   assert.equal(duration.heading, 'How long do you need it?');
   assert.equal(duration.asksQuantity, true);
   assert.deepEqual(duration.keys, ['bookingQuantity']);
 });
 
-it('AC-1: legacy mode keeps the original steps, fields, and headings', () => {
+it('legacy mode keeps Plan before Location and uses the required pickup location', () => {
   const steps = buildSteps({ ...structuredService(), driverBookingMode: 'legacy' }, areas);
-  assert.deepEqual(steps.map(({ id }) => id), ['service', 'where', 'when', 'details', 'review']);
+  assert.deepEqual(steps.map(({ id }) => id), ['service', 'plan', 'where', 'when', 'details', 'review']);
 
-  const where = steps[1];
+  const plan = steps[1];
+  assert.equal(plan.title, 'Plan your trip');
+  assert.equal(plan.heading, 'Plan your trip');
+  assert.equal(plan.asksVehicle, true);
+  assert.equal(plan.asksTrip, false);
+
+  const where = steps[2];
+  assert.equal(where.title, 'Location');
   assert.equal(where.heading, 'Where should we come?');
   assert.equal(where.asksTrip, false);
-  assert.equal(where.asksVehicle, true);
-  assert.deepEqual(where.fields.map(({ key }) => key), ['pickup_location', 'pickup_address', 'destination']);
+  assert.equal(where.asksVehicle, false);
+  assert.equal(where.asksArea, false);
+  assert.deepEqual(where.fields.map(({ key, label, type, required }) => ({ key, label, type, required })), [
+    { key: 'pickup_location', label: 'Pickup location', type: 'location', required: true },
+    { key: 'pickup_landmark', label: 'Landmark', type: 'text', required: false },
+    { key: 'destination', label: 'Destination', type: 'text', required: false }
+  ]);
 
-  const when = steps[2];
+  const when = steps[3];
   assert.equal(when.title, 'Schedule');
   assert.deepEqual(when.fields.map(({ key }) => key), ['service_date', 'start_time']);
 
-  const details = steps[3];
+  const details = steps[4];
   assert.deepEqual(details.fields.map(({ key, label }) => ({ key, label })), [
     { key: 'transmission', label: 'Your car' }
   ]);
@@ -234,6 +261,101 @@ it('AC-5: the booking payload carries the city only for Another contact', () => 
   assert.deepEqual(forMeSent.trip.pickupAddress, 'Fixture Pickup');
 });
 
+it('pickup split: structured mode owns pickup_apartment and pickup_landmark like pickup_address', () => {
+  assert.equal(structuredTripFields.has('pickup_address'), true);
+  assert.equal(structuredTripFields.has('pickup_apartment'), true);
+  assert.equal(structuredTripFields.has('pickup_landmark'), true);
+  const steps = buildSteps(structuredService(), areas);
+  const where = steps.find(({ id }) => id === 'where');
+  assert.deepEqual(where.fields, [], 'the planner owns the split pickup fields');
+});
+
+it('pickup split: the draft seeds apartment and landmark from legacy answers, keeps them, and sends them', () => {
+  const seeded = syncDriverDraft(undefined, {
+    pickup_address: '  12 Road No 36  ',
+    pickup_apartment: '  Flat 4B, Sri Sai Enclave, floor 2  ',
+    pickup_landmark: '  Near KBR Park  '
+  }, SETTINGS, undefined);
+  assert.equal(seeded.trip.pickupAddress, '12 Road No 36');
+  assert.equal(seeded.trip.pickupApartment, 'Flat 4B, Sri Sai Enclave, floor 2');
+  assert.equal(seeded.trip.pickupLandmark, 'Near KBR Park');
+
+  const refreshed = syncDriverDraft(seeded, {}, { ...SETTINGS, revision: 2 }, undefined);
+  assert.equal(refreshed.trip.pickupApartment, 'Flat 4B, Sri Sai Enclave, floor 2');
+  assert.equal(refreshed.trip.pickupLandmark, 'Near KBR Park');
+
+  const sent = tripPayload(refreshed);
+  assert.equal(sent.trip.pickupApartment, 'Flat 4B, Sri Sai Enclave, floor 2');
+  assert.equal(sent.trip.pickupLandmark, 'Near KBR Park');
+
+  const emptySent = tripPayload(syncDriverDraft(undefined, {}, SETTINGS, undefined));
+  assert.equal(emptySent.trip.pickupApartment, undefined);
+  assert.equal(emptySent.trip.pickupLandmark, undefined);
+});
+
+it('pickup split: validateDriverTrip trims optional apartment and landmark and omits empty ones', () => {
+  const choices = {
+    timing: { id: 'pickup_now' },
+    tripType: { id: 'one_way' },
+    rider: { id: 'for_me' }
+  };
+  const run = (extra) => {
+    const errors = {};
+    const trip = validateDriverTrip(
+      { pickupAddress: 'Fixture Pickup', destination: 'Fixture Destination', ...extra },
+      choices, null, undefined, errors
+    );
+    return { trip, errors };
+  };
+
+  const saved = run({ pickupApartment: '  Flat 4B  ', pickupLandmark: '  Near KBR Park  ' });
+  assert.deepEqual(saved.errors, {});
+  assert.equal(saved.trip.pickupApartment, 'Flat 4B');
+  assert.equal(saved.trip.pickupLandmark, 'Near KBR Park');
+
+  for (const extra of [{}, { pickupApartment: '', pickupLandmark: '' }, { pickupApartment: '   ', pickupLandmark: '  ' }]) {
+    const { trip, errors } = run(extra);
+    assert.deepEqual(errors, {});
+    assert.equal(Object.hasOwn(trip, 'pickupApartment'), false);
+    assert.equal(Object.hasOwn(trip, 'pickupLandmark'), false);
+  }
+});
+
+it('pickup split: validateDriverTrip rejects non-string or over-long apartment and landmark values', () => {
+  const choices = {
+    timing: { id: 'pickup_now' },
+    tripType: { id: 'one_way' },
+    rider: { id: 'for_me' }
+  };
+  const run = (extra) => {
+    const errors = {};
+    const trip = validateDriverTrip(
+      { pickupAddress: 'Fixture Pickup', destination: 'Fixture Destination', ...extra },
+      choices, null, undefined, errors
+    );
+    return { trip, errors };
+  };
+
+  const badApartment = run({ pickupApartment: 42 });
+  assert.equal(
+    badApartment.errors['driverBooking.trip.pickupApartment'],
+    'Enter an apartment / home name and floor of 1 to 255 characters.'
+  );
+  assert.equal(Object.hasOwn(badApartment.trip, 'pickupApartment'), false);
+
+  const longLandmark = run({ pickupLandmark: 'x'.repeat(256) });
+  assert.equal(
+    longLandmark.errors['driverBooking.trip.pickupLandmark'],
+    'Enter a landmark of 1 to 255 characters.'
+  );
+  assert.equal(Object.hasOwn(longLandmark.trip, 'pickupLandmark'), false);
+
+  const atLimit = run({ pickupApartment: 'a'.repeat(255), pickupLandmark: 'b'.repeat(255) });
+  assert.deepEqual(atLimit.errors, {});
+  assert.equal(atLimit.trip.pickupApartment.length, 255);
+  assert.equal(atLimit.trip.pickupLandmark.length, 255);
+});
+
 // Feature 14 removed the Discard draft choice from the booking page but kept
 // the shared draft helpers: save and restore still work mid booking, and the
 // helper that clears the draft after a successful booking still works. The
@@ -300,4 +422,149 @@ it('feature 14: draft helpers tolerate blocked storage without throwing', () => 
     assert.doesNotThrow(() => clearDraft());
     assert.deepEqual(readDraft(), {});
   });
+});
+
+it('spec 0013: Driver Assist retains Plan and Location even with empty areas/fields, while other services do not', () => {
+  const emptyLegacy = { slug: 'driver-assist', driverBookingMode: 'legacy', driverVehicleOptions: vehicleOptions, formFields: [] };
+  assert.deepEqual(buildSteps(emptyLegacy, []).map(({ id }) => id), ['service', 'plan', 'where', 'details', 'review']);
+
+  const emptyUnavailable = { slug: 'driver-assist', driverBookingMode: 'unavailable', formFields: [] };
+  assert.deepEqual(buildSteps(emptyUnavailable, []).map(({ id }) => id), ['service', 'plan', 'where', 'details', 'review']);
+
+  const generic = { slug: 'home-help', formFields: [{ key: 'notes', label: 'Notes', type: 'text', required: false }] };
+  assert.deepEqual(buildSteps(generic, []).map(({ id }) => id), ['service', 'details', 'review']);
+});
+
+it('spec 0013: ownsError maps every error key to its owning step', () => {
+  const steps = buildSteps({ ...structuredService(), bookingQuantity: { min: 2, max: 12 } }, areas);
+  const ownerOf = (key) => steps.find((page) => ownsError(page, key))?.id;
+
+  assert.equal(ownerOf('vehicle.carTypeId'), 'plan');
+  assert.equal(ownerOf('vehicle.transmissionId'), 'plan');
+  assert.equal(ownerOf('vehicle.other'), 'plan');
+  assert.equal(ownerOf('areaId'), 'where');
+  assert.equal(ownerOf('driverBooking.timing'), 'where');
+  assert.equal(ownerOf('driverBooking.trip.pickupAddress'), 'where');
+  assert.equal(ownerOf('driverBooking.pickupPin'), 'where');
+  assert.equal(ownerOf('driverBooking.favoriteEmployeeId'), 'where');
+  assert.equal(ownerOf('bookingQuantity'), 'when');
+  assert.equal(ownerOf('rider'), 'details');
+  assert.equal(ownerOf('rider.city'), 'details');
+  assert.equal(ownerOf('selfPhone'), 'details');
+  assert.equal(ownerOf('driverBooking.trip.riderContact.city'), 'details');
+  assert.equal(ownerOf('paymentMethod'), 'review');
+  assert.equal(ownerOf('unknownFieldKey'), undefined);
+});
+
+it('spec 0013: old numeric draft conversion and version 2 rollback mapping handle all indices and edge cases', () => {
+  const withWhen = buildSteps({ ...structuredService(), bookingQuantity: { min: 2, max: 12 } }, areas);
+  const withoutWhen = buildSteps(structuredService(), areas);
+
+  assert.equal(convertLegacyReached(0, withWhen), 'service');
+  assert.equal(convertLegacyReached(1, withWhen), 'where');
+  assert.equal(convertLegacyReached(2, withWhen), 'when');
+  assert.equal(convertLegacyReached(3, withWhen), 'details');
+  assert.equal(convertLegacyReached(4, withWhen), 'review');
+
+  // When 'when' was removed before restoring, old index 2 could have been 'when' -> conservatively falls back to 'where'.
+  assert.equal(convertLegacyReached(0, withoutWhen), 'service');
+  assert.equal(convertLegacyReached(1, withoutWhen), 'where');
+  assert.equal(convertLegacyReached(2, withoutWhen), 'where');
+  assert.equal(convertLegacyReached(3, withoutWhen), 'details');
+  assert.equal(convertLegacyReached(4, withoutWhen), 'review');
+
+  for (const invalid of [-1, 1.5, 5, 99, '2', null, undefined, NaN]) {
+    assert.equal(convertLegacyReached(invalid, withWhen), null);
+  }
+
+  // Rollback compatibility: plan maps to old where (index 1).
+  assert.equal(legacyReachedFor('service', withWhen), 0);
+  assert.equal(legacyReachedFor('plan', withWhen), 1);
+  assert.equal(legacyReachedFor('where', withWhen), 1);
+  assert.equal(legacyReachedFor('when', withWhen), 2);
+  assert.equal(legacyReachedFor('details', withWhen), 3);
+  assert.equal(legacyReachedFor('review', withWhen), 4);
+  assert.equal(legacyReachedFor('details', withoutWhen), 2);
+  assert.equal(legacyReachedFor('review', withoutWhen), 3);
+
+  const svcWithWhen = { ...structuredService(), bookingQuantity: { min: 2, max: 12 } };
+  const svcNoWhen = structuredService();
+
+  // v2 draft with removed 'when' step uses conservative fallback while preserving answers.
+  const removedStep = restoreDraftFor(
+    { slug: 'driver-assist', ownerId: 7, flowVersion: 2, reachedStep: 'when', answers: { notes: 'Keep' } },
+    7,
+    { services: [svcNoWhen], areas }
+  );
+  assert.equal(removedStep.reachedStep, undefined);
+  assert.equal(removedStep.answers.notes, 'Keep');
+
+  // Unknown future flow version retains input and restarts at the first booking page.
+  const futureDraft = restoreDraftFor(
+    { slug: 'driver-assist', ownerId: 7, flowVersion: 3, reachedStep: 'quantum', answers: { notes: 'Future' } },
+    7,
+    { services: [svcWithWhen], areas }
+  );
+  assert.equal(futureDraft.reachedStep, 'plan');
+  assert.equal(futureDraft.answers.notes, 'Future');
+});
+
+it('spec 0013: firstBlockingStep prioritizes Plan over Location and evaluates only active conditional fields', () => {
+  const service = { ...structuredService(), bookingQuantity: { min: 2, max: 12 } };
+  const steps = buildSteps(service, areas);
+  const freshDriver = syncDriverDraft(undefined, {}, SETTINGS, undefined);
+  assert.equal(freshDriver.choices.tripArea, '');
+  const baseDriver = { ...freshDriver, choices: { ...freshDriver.choices, tripArea: SETTINGS.tripArea.defaultId } };
+  const completeVehicle = {
+    revision: 1,
+    selections: { carType: { id: 'hatchback', label: 'Hatchback' }, transmission: { id: 'manual', label: 'Manual' } },
+    pending: {}
+  };
+
+  // Simultaneous vehicle and location errors -> Plan wins.
+  const bothBroken = firstBlockingStep(steps, {
+    service, areas, areaId: '', quantity: 2,
+    vehicle: { revision: 1, selections: {}, pending: {} },
+    driver: { ...baseDriver, pending: ['timing'] },
+    rider: { kind: RIDER_SELF }, accountPhone: '+91 90000 00001'
+  });
+  assert.equal(bothBroken.step.id, 'plan');
+
+  // Complete vehicle + incomplete/pending Location -> Location blocks.
+  const locationBroken = firstBlockingStep(steps, {
+    service, areas, areaId: '1', quantity: 2,
+    vehicle: completeVehicle,
+    driver: { ...baseDriver, pending: ['timing'], trip: { pickupAddress: 'A', destination: 'B' } },
+    rider: { kind: RIDER_SELF }, accountPhone: '+91 90000 00001'
+  });
+  assert.equal(locationBroken.step.id, 'where');
+
+  // Hidden schedule date/time when timing is pickup_now must not block.
+  const pickupNowWithHiddenSchedule = firstBlockingStep(steps, {
+    service, areas, areaId: '1', quantity: 2,
+    answers: { transmission: 'Manual' },
+    vehicle: completeVehicle,
+    driver: {
+      ...baseDriver,
+      choices: { ...baseDriver.choices, timing: 'pickup_now', tripType: 'one_way' },
+      trip: { pickupAddress: 'A', destination: 'B', schedule: { date: '', time: '' }, return: { date: 'bad', time: '' } }
+    },
+    rider: { kind: RIDER_SELF }, accountPhone: '+91 90000 00001'
+  });
+  assert.equal(pickupNowWithHiddenSchedule, null);
+
+  // Switching back to schedule activates schedule validation.
+  const scheduledEmpty = firstBlockingStep(steps, {
+    service, areas, areaId: '1', quantity: 2,
+    answers: { transmission: 'Manual' },
+    vehicle: completeVehicle,
+    driver: {
+      ...baseDriver,
+      choices: { ...baseDriver.choices, timing: 'schedule' },
+      trip: { pickupAddress: 'A', destination: 'B', schedule: { date: '', time: '' } }
+    },
+    rider: { kind: RIDER_SELF }, accountPhone: '+91 90000 00001'
+  });
+  assert.equal(scheduledEmpty.step.id, 'where');
+  assert.ok(scheduledEmpty.details['driverBooking.trip.schedule.date']);
 });

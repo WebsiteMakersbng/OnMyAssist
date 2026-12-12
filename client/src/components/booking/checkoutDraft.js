@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 import { api } from '../../api.js';
 
 const KEY = 'oma.booking.checkout';
@@ -16,7 +17,7 @@ export function savePendingBooking(payload, ownerId) {
   try {
     window.sessionStorage.setItem(KEY, JSON.stringify(pending));
   } catch {
-    throw new Error('This tab could not save your booking submission. Allow session storage to book.');
+    throw new Error(t('booking.couldNotSaveSubmission'));
   }
   return pending;
 }
@@ -27,7 +28,7 @@ export async function submitSavedBooking(pending, token) {
       method: 'POST', token, body: JSON.stringify(pending.payload),
       headers: { 'X-Booking-Customer-Id': String(pending.ownerId) }
     });
-    if (!result?.request?.id) throw new Error('The booking response was incomplete. Check the submission again.');
+    if (!result?.request?.id) throw new Error(t('booking.responseIncomplete'));
     window.sessionStorage.removeItem(KEY);
     return result;
   } catch (error) {

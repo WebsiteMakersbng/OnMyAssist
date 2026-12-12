@@ -22,8 +22,16 @@ export function tripPickupWindow(now = new Date()) {
 }
 
 export const structuredTripFields = new Set([
-  'pickup_location', 'pickup_address', 'destination', 'service_date', 'start_time'
+  'pickup_location', 'pickup_address', 'pickup_apartment', 'pickup_landmark',
+  'destination', 'service_date', 'start_time'
 ]);
+
+export function legacyBookingFields(fields) {
+  const requiresPickupLocation = fields.some(({ key, required }) => key === 'pickup_location' && required);
+  return fields.filter(({ key }) =>
+    key !== 'pickup_apartment' && (key !== 'pickup_address' || !requiresPickupLocation)
+  );
+}
 
 export const BOOKING_PHONE_RE = /^[0-9+\-\s()]{7,20}$/;
 export const BOOKING_PHONE_ERROR = 'Enter a valid phone number with at least seven digits.';

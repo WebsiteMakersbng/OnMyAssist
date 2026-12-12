@@ -1,8 +1,8 @@
-import { publicCheckoutTerms, sandboxCheckoutEnabled } from './checkout-terms.js';
+import { publicCheckoutTerms, razorpayConfig, sandboxCheckoutEnabled } from './checkout-terms.js';
 // Shared rules for admin-defined services and the request forms customers fill in.
 
-import { DRIVER_ASSIST_SLUG, driverBookingMode, driverBookingSettingsFromRow, serializeVehicleOptions } from './driver-booking.js';
-import { BOOKING_PHONE_RE, isBookingPhone } from '../../shared/driver-trip.mjs';
+import { DRIVER_ASSIST_SLUG, driverBookingMode, driverBookingSettingsFromRow, serializeTripArea, serializeVehicleOptions } from './driver-booking.js';
+import { BOOKING_PHONE_RE, isBookingPhone, tripPickupWindow } from '../../shared/driver-trip.mjs';
 
 export { isBookingPhone };
 
@@ -52,7 +52,7 @@ function maximumBookingQuantity(minutesPerUnit, rateAmount) {
 
 export function serviceFromRow(row, { admin = false } = {}) {
   const minutesPerUnit = MINUTES_PER_UNIT.get(row.rate_unit);
-  const mode = row.slug === DRIVER_ASSIST_SLUG && !admin ? driverBookingMode(row) : null;
+  const mode = row.slug === DRIVER_ASSIST_SLUG ? driverBookingMode(row) : null;
   const checkout = mode === 'structured' && sandboxCheckoutEnabled();
   const service = {
     id: row.id,
@@ -78,14 +78,20 @@ export function serviceFromRow(row, { admin = false } = {}) {
     ...(row.slug === DRIVER_ASSIST_SLUG && {
       ...(admin && {
         driverBookingSettings: driverBookingSettingsFromRow(row, true),
-        driverServiceRevision: row.driver_service_revision
+        driverServiceRevision: row.driver_service_revision,
+        // Booking/payment mode for the admin overview (AUD-020):
+        // structured vs legacy form, plus the checkout key mode the
+        // server would hand out ('live' only behind the owner flag).
+        driverBookingMode: mode,
+        checkoutMode: sandboxCheckoutEnabled() ? (razorpayConfig()?.mode ?? null) : null
       }),
-      ...(mode && { driverBookingMode: mode }),
-      ...(mode && mode !== 'unavailable' && { driverVehicleOptions: serializeVehicleOptions(row) }),
-      ...(mode === 'structured' && { driverBookingSettings: driverBookingSettingsFromRow(row) })
+      ...(!admin && mode && { driverBookingMode: mode }),
+      ...(!admin && mode && mode !== 'unavailable' && { driverVehicleOptions: serializeVehicleOptions(row) }),
+      ...(!admin && mode === 'legacy' && { driverTripArea: serializeTripArea(row) }),
+      ...(!admin && mode === 'structured' && { driverBookingSettings: driverBookingSettingsFromRow(row) })
     })
   };
-  return checkout ? { ...service, ...publicCheckoutTerms(service) } : service;
+  return checkout && !admin ? { ...service, ...publicCheckoutTerms(service) } : service;
 }
 
 function cleanFields(raw, errors) {
@@ -143,6 +149,12 @@ function cleanFields(raw, errors) {
 
   return fields;
 }
+
+// AUD-071: payment timing is a fixed enum in the admin UI
+// (before_trip | after_trip | on_completion). Validation stays
+// permissive about legacy stored free text (e.g. "Pay at booking") so
+// re-saving an untouched legacy value never corrupts existing data.
+export const PAYMENT_TIMINGS = ['before_trip', 'after_trip', 'on_completion'];
 
 // Validates the admin's service form. Returns { errors, values } in DB column terms.
 export function validateService(body) {
@@ -274,7 +286,7 @@ function checkAnswer(field, raw) {
 }
 
 // Checks a customer's answers against the service's field list.
-export function validateAnswers(fields, answers) {
+export function validateAnswers(fields, answers, now = new Date()) {
   const errors = {};
   const values = [];
   const source = answers && typeof answers === 'object' ? answers : {};
@@ -287,6 +299,21 @@ export function validateAnswers(fields, answers) {
       if (field.required) errors[field.key] = `${field.label} is required`;
     } else {
       values.push({ key: field.key, label: field.label, type: field.type, value: result.value });
+    }
+  }
+
+  // Legacy Driver Assist pickup answers store the date and time apart
+  // (service_date + start_time). Mirror the structured pickup window's
+  // lower bound in Hyderabad time: a combined pickup must be after the
+  // current minute, and a date alone must not be before today.
+  const pickupDate = values.find(({ key }) => key === 'service_date')?.value;
+  const pickupTime = values.find(({ key }) => key === 'start_time')?.value;
+  if (typeof pickupDate === 'string') {
+    const window = tripPickupWindow(now);
+    if (pickupDate < window.date) {
+      errors.service_date = 'Choose a future pickup date.';
+    } else if (typeof pickupTime === 'string' && `${pickupDate}T${pickupTime}` <= window.after) {
+      errors.start_time = 'Choose a future pickup time.';
     }
   }
 

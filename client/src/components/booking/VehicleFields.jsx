@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import { VEHICLE_LABELS } from '../../driverBooking.js';
 import { VEHICLE_GROUPS } from './vehicleDraft.js';
@@ -14,6 +15,7 @@ const DEFAULT_ICONS = {
 };
 
 function VehicleSelect({ id, label, choices, selected, invalid, describedBy, onPick }) {
+  useLocale();
   const [open, setOpen] = useState(false);
   const selectedIndex = choices.findIndex(({ id: choiceId }) => choiceId === selected?.id);
   const [active, setActive] = useState(() => (selectedIndex >= 0 ? selectedIndex : 0));
@@ -99,7 +101,7 @@ function VehicleSelect({ id, label, choices, selected, invalid, describedBy, onP
       >
         {selected && <VehicleThumbnail src={selected.imageUrl} fallback={DEFAULT_ICONS[selected.id]} />}
         <span className={selected ? undefined : 'vehicle-select__placeholder'}>
-          {selected?.label ?? 'Choose…'}
+          {selected?.label ?? t('common.selectOption')}
         </span>
         <span className="vehicle-select__chevron" aria-hidden="true"><Chevron size={18} /></span>
       </button>
@@ -137,13 +139,14 @@ function VehicleSelect({ id, label, choices, selected, invalid, describedBy, onP
 }
 
 export default function VehicleFields({ options, vehicle, errors, onSelect, onConfirm }) {
+  useLocale();
   return (
     <div className="fields vehicle-fields">
       {Object.entries(VEHICLE_GROUPS).map(([key, group]) => {
         const pending = vehicle.pending[key];
         const error = errors[`vehicle.${key}Id`];
-        const message = pending === 'renamed' ? 'The name changed. Confirm this choice or pick another.'
-          : pending === 'unavailable' ? 'Your previous choice is unavailable. Pick another.' : error;
+        const message = pending === 'renamed' ? t('vehicle.nameChanged')
+          : pending === 'unavailable' ? t('vehicle.previousUnavailable') : error;
         const id = `vehicle-${key}`;
         const selected = options[group].find(({ id: choiceId }) => choiceId === vehicle.selections[key]?.id);
         return (
@@ -154,7 +157,7 @@ export default function VehicleFields({ options, vehicle, errors, onSelect, onCo
               label={VEHICLE_LABELS[key]}
               choices={options[group]}
               selected={selected}
-              invalid={Boolean(error)}
+              invalid={Boolean(pending || error)}
               describedBy={message ? `${id}-message` : undefined}
               onPick={(choice) => onSelect(key, choice)}
             />

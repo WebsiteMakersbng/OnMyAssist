@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { query } from './db.js';
-import { DRIVER_ASSIST_SLUG, driverBookingMode, foldLabel, vehicleGroups, vehicleOptionsFromRow } from './driver-booking.js';
+import { DRIVER_ASSIST_SLUG, driverBookingMode, foldLabel, tripCategoriesFromRow, vehicleGroups, vehicleOptionsFromRow } from './driver-booking.js';
 
 const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
 
@@ -91,7 +91,33 @@ export function planVehicleSave(previous, proposed, errors) {
   return { options, images, removed, termsChanged };
 }
 
-export function vehicleImageHandler(admin = false) {
+export async function planTripCategoryImages(previous, choices, input, errors) {
+  const saved = new Map(previous.map(({ id, imageId }) => [id, imageId]));
+  const images = new Map();
+  const categories = [];
+  for (const [index, choice] of choices.entries()) {
+    const previousId = saved.get(choice.id);
+    const upload = input[index].image;
+    let imageId = previousId;
+    if (upload === null) {
+      imageId = undefined;
+    } else if (upload !== undefined) {
+      const image = await normalizeVehicleCrop(upload);
+      if (image) {
+        imageId = randomUUID();
+        images.set(imageId, image);
+      } else {
+        errors[`driverBookingSettings.tripArea.${choice.id}.image`] = 'Upload a static 256 by 256 PNG crop up to 512 KiB.';
+      }
+    }
+    categories.push(imageId ? { ...choice, imageId } : choice);
+  }
+  const kept = new Set(categories.map(({ imageId }) => imageId));
+  const removed = [...saved.values()].filter((id) => id && !kept.has(id));
+  return { categories, images, removed };
+}
+
+export function vehicleImageHandler(admin = false, tripCategory = false) {
   return async (req, res, next) => {
     const serviceId = Number(req.params.id);
     const { imageId } = req.params;
@@ -105,10 +131,13 @@ export function vehicleImageHandler(admin = false) {
          WHERE s.id = ? AND s.slug = ? AND i.id = ?`,
         [serviceId, DRIVER_ASSIST_SLUG, imageId]
       );
-      if (!row || (!admin && (!row.is_active || driverBookingMode(row) === 'unavailable'))) return missing();
-      const options = vehicleOptionsFromRow(row);
-      if (!vehicleGroups.some((group) => options[group].some((choice) =>
-        choice.imageId === imageId && (admin || choice.visible)))) return missing();
+      if (!row) return missing();
+      if (!admin) {
+        const mode = driverBookingMode(row);
+        if (!row.is_active || mode === 'unavailable') return missing();
+      }
+      const choices = tripCategory ? tripCategoriesFromRow(row) : Object.values(vehicleOptionsFromRow(row)).flat();
+      if (!choices.some((choice) => choice.imageId === imageId && (admin || choice.visible))) return missing();
       return res.type('image/webp').send(row.contents);
     } catch (error) {
       return next(error);

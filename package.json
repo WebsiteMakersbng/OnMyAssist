@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "private": true,
   "main": "app.js",
-  "description": "OnMyAssist marketing site — vetted drivers, bodyguards, and home help.",
+  "description": "OnMyAssist marketing site \u2014 vetted drivers, bodyguards, and home help.",
   "workspaces": [
     "server",
     "client"
@@ -13,7 +13,8 @@
     "build": "npm run build --workspace client",
     "postinstall": "npm run build",
     "start": "node app.js",
-    "db:setup": "npm run db:setup --workspace server"
+    "db:setup": "npm run db:setup --workspace server",
+    "release:check": "npm run release:check --workspace server"
   },
   "dependencies": {
     "express": "^5.1.0"

@@ -1,3 +1,4 @@
+import { t } from '../i18n.js';
 import { api } from '../api.js';
 
 let scriptLoad;
@@ -12,7 +13,7 @@ function loadCheckout() {
       function fail() {
         window.clearTimeout(timeout);
         script.remove();
-        reject(new Error('Razorpay checkout did not load. Refresh payment status to try again.'));
+        reject(new Error(t('checkout.notLoaded')));
       }
       const timeout = window.setTimeout(fail, 10_000);
       script.onload = () => {
@@ -31,7 +32,7 @@ function loadCheckout() {
 }
 
 export async function startCheckout(id, token, onStatus, isActive) {
-  if (checkoutOpen) throw new Error('A checkout is already open on this page.');
+  if (checkoutOpen) throw new Error(t('checkout.alreadyOpen'));
   checkoutOpen = true;
   try {
     const Checkout = await loadCheckout();
@@ -39,7 +40,10 @@ export async function startCheckout(id, token, onStatus, isActive) {
     const state = await api(`/customer/requests/${id}/payment/checkout`, { method: 'POST', token });
     onStatus(state);
     if (!state.retryAvailable || !state.orderId || !isActive()) return null;
-    if (!/^rzp_test_[a-zA-Z0-9]+$/.test(state.keyId)) throw new Error('Test payment checkout is unavailable.');
+    // The server is the source of truth for which key to use (AUD-020):
+    // it returns test keys normally and live keys only when the owner has
+    // enabled live payments. Accept whichever well-formed key it sends.
+    if (!/^rzp_(test|live)_[a-zA-Z0-9]+$/.test(state.keyId ?? '')) throw new Error(t('checkout.unavailable'));
     return await new Promise((resolve, reject) => {
       let settled = false;
       function finish(result) {
@@ -54,7 +58,7 @@ export async function startCheckout(id, token, onStatus, isActive) {
           amount: state.amountPaise,
           currency: state.currency,
           name: 'OnMyAssist',
-          description: 'Driver Assist test booking',
+          description: t('checkout.description'),
           retry: { enabled: false },
           handler: ({ razorpay_order_id, razorpay_payment_id, razorpay_signature }) =>
             finish({ confirmation: { razorpay_order_id, razorpay_payment_id, razorpay_signature } }),
@@ -66,7 +70,7 @@ export async function startCheckout(id, token, onStatus, isActive) {
         });
         overlay.open();
       } catch {
-        reject(new Error('Razorpay checkout could not open. Refresh payment status to try again.'));
+        reject(new Error(t('checkout.couldNotOpen')));
       }
     });
   } finally {

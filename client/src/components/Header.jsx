@@ -1,20 +1,25 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import Wordmark from './Wordmark.jsx';
+import GalaxyButton from './GalaxyButton.jsx';
+import { Chevron } from './Icons.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { t, useLocale } from '../i18n.js';
 
 const links = [
-  { to: '/', label: 'Home', end: true },
-  { to: '/services', label: 'Services' },
-  { to: '/about', label: 'About' },
-  { to: '/contact', label: 'Contact' }
+  { to: '/', get label() { return t('mkt.home'); }, end: true },
+  { to: '/services', get label() { return t('common.services'); } },
+  { to: '/about', get label() { return t('mkt.about'); } },
+  { to: '/contact', get label() { return t('common.contact'); } }
 ];
 
 export default function Header() {
+  useLocale();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const location = useLocation();
-  const { token, user } = useAuth();
+  const overlayHero = location.pathname === '/' || location.pathname === '/contact';
+  const { user } = useAuth();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -39,7 +44,7 @@ export default function Header() {
   return (
     <header
       className="header"
-      data-home={location.pathname === '/'}
+      data-overlay-hero={overlayHero}
       data-scrolled={scrolled}
       data-menu-open={open}
     >
@@ -53,10 +58,10 @@ export default function Header() {
           aria-controls="primary-nav"
           onClick={() => setOpen((value) => !value)}
         >
-          {open ? 'Close' : 'Menu'}
+          {open ? t('common.close') : t('common.menu')}
         </button>
 
-        <nav className="nav" data-open={open} id="primary-nav" aria-label="Main">
+        <nav className="nav" data-open={open} id="primary-nav" aria-label={t('mkt.mainNav')}>
           <ul className="nav__links">
             {links.map((link) => (
               <li key={link.to}>
@@ -67,17 +72,18 @@ export default function Header() {
                   onClick={() => setOpen(false)}
                 >
                   {link.label}
+                  {link.to === '/services' && <Chevron size={12} />}
                 </NavLink>
               </li>
             ))}
           </ul>
-          {token && user ? (
+          {user ? (
             <Link
               to={`/dashboard/${user.role}`}
               className="btn btn--small btn--tint nav__cta"
               onClick={() => setOpen(false)}
             >
-              Dashboard
+              {t('common.dashboard')}
             </Link>
           ) : (
             <Link
@@ -85,12 +91,12 @@ export default function Header() {
               className="btn btn--small btn--tint nav__cta"
               onClick={() => setOpen(false)}
             >
-              Sign in
+              {t('common.signIn')}
             </Link>
           )}
-          <Link to="/book" className="btn btn--small nav__cta" onClick={() => setOpen(false)}>
-            Book now
-          </Link>
+          <GalaxyButton to="/book" className="btn--small nav__cta" onClick={() => setOpen(false)}>
+            {t('common.bookNow')}
+          </GalaxyButton>
         </nav>
       </div>
     </header>

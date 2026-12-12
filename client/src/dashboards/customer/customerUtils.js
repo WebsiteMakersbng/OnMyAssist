@@ -1,54 +1,55 @@
-export const CUSTOMER_SECTIONS = ['current', 'history', 'contacts'];
+import { localizedLabels, localeBcp47, t } from '../../i18n.js';
+
+export const CUSTOMER_SECTIONS = ['current', 'history', 'contacts', 'profile'];
 
 export const CUSTOMER_ROUTE_META = {
   '': {
-    documentTitle: 'Customer dashboard: OnMyAssist',
-    title: 'Your bookings',
-    intro: 'See your booking summary, activity charts, and quick links to trips and contacts.'
+    get documentTitle() { return t('title.customerDashboard'); },
+    get title() { return t('meta.customerTitle'); },
+    get intro() { return t('meta.customerIntro'); }
   },
   current: {
-    documentTitle: 'Current bookings: OnMyAssist',
-    title: 'Current bookings',
-    intro: 'Track active requests, complete online payments, and check driver updates.'
+    get documentTitle() { return t('title.currentBookings'); },
+    get title() { return t('nav.currentBookings'); },
+    get intro() { return t('meta.currentIntro'); }
   },
   history: {
-    documentTitle: 'Booking history: OnMyAssist',
-    title: 'Booking history',
-    intro: 'Review completed and cancelled bookings from past trips.'
+    get documentTitle() { return t('title.bookingHistory'); },
+    get title() { return t('nav.bookingHistory'); },
+    get intro() { return t('meta.historyIntro'); }
   },
   contacts: {
-    documentTitle: 'Saved trip contacts: OnMyAssist',
-    title: 'Saved trip contacts',
-    intro: 'Manage riders you book for so their details stay ready for future trips.'
+    get documentTitle() { return t('title.savedContacts'); },
+    get title() { return t('nav.savedContacts'); },
+    get intro() { return t('meta.contactsIntro'); }
+  },
+  profile: {
+    get documentTitle() { return t('title.yourProfile'); },
+    get title() { return t('profile.yourProfile'); },
+    get intro() { return t('profile.accountText'); }
   }
 };
 
-export const STATUS_LABELS = {
-  new: 'Received',
-  assigned: 'Finding a professional',
-  accepted: 'Confirmed',
-  in_progress: 'In progress',
-  completed: 'Completed',
-  cancelled: 'Cancelled'
-};
-
 export const ALL_STATUSES = ['new', 'assigned', 'accepted', 'in_progress', 'completed', 'cancelled'];
+
+// AUD-061: values resolve through the active locale dictionary.
+export const STATUS_LABELS = localizedLabels(ALL_STATUSES, 'status');
 export const CURRENT_STATUSES = ['new', 'assigned', 'accepted', 'in_progress'];
 export const HISTORY_STATUSES = ['completed', 'cancelled'];
 
 export const PAYMENT_FILTER_OPTIONS = [
-  { value: '', label: 'All payments' },
-  { value: 'online_pending', label: 'Online payment pending' },
-  { value: 'paid', label: 'Paid' },
-  { value: 'offline_due', label: 'Pay offline' }
+  { value: '', get label() { return t('payment.all'); } },
+  { value: 'online_pending', get label() { return t('payment.online_pending'); } },
+  { value: 'paid', get label() { return t('payment.paid'); } },
+  { value: 'offline_due', get label() { return t('payment.offline_due'); } }
 ];
 
 export const PAYMENT_FILTER_VALUES = ['online_pending', 'paid', 'offline_due'];
 
 export const CONTACT_SORT_OPTIONS = [
-  { value: 'name_asc', label: 'Name A to Z' },
-  { value: 'name_desc', label: 'Name Z to A' },
-  { value: 'newest', label: 'Newest first' }
+  { value: 'name_asc', get label() { return t('contacts.sortNameAsc'); } },
+  { value: 'name_desc', get label() { return t('contacts.sortNameDesc'); } },
+  { value: 'newest', get label() { return t('contacts.sortNewest'); } }
 ];
 
 export const CONTACT_SORT_VALUES = ['name_asc', 'name_desc', 'newest'];
@@ -65,16 +66,9 @@ const KOLKATA_YEAR_MONTH_PARTS = new Intl.DateTimeFormat('en-US', {
   month: '2-digit'
 });
 
-const MONTH_SHORT = new Intl.DateTimeFormat('en-IN', {
-  month: 'short',
-  timeZone: 'UTC'
-});
+const monthShort = (value) => new Intl.DateTimeFormat(localeBcp47(), { month: 'short', timeZone: 'UTC' }).format(value);
 
-const MONTH_YEAR = new Intl.DateTimeFormat('en-IN', {
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'UTC'
-});
+const monthYear = (value) => new Intl.DateTimeFormat(localeBcp47(), { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(value);
 
 export function isFinished(request) {
   return request?.status === 'completed' || request?.status === 'cancelled';
@@ -90,11 +84,11 @@ export function customerGreeting(displayName, now = new Date()) {
   const hourValue = Number(KOLKATA_HOUR.format(now));
   const salutation = Number.isFinite(hourValue)
     ? (hourValue >= 5 && hourValue < 12
-        ? 'Good morning'
+        ? t('greeting.morning')
         : hourValue >= 12 && hourValue < 17
-          ? 'Good afternoon'
-          : 'Good evening')
-    : 'Welcome back';
+          ? t('greeting.afternoon')
+          : t('greeting.evening'))
+    : t('greeting.welcomeBack');
   const firstName = typeof displayName === 'string' ? displayName.trim().split(/\s+/)[0] : '';
   return firstName ? `${salutation}, ${firstName}` : salutation;
 }
@@ -120,13 +114,13 @@ export function kolkataMonthKey(instant) {
 export function formatMonthShortLabel(monthKey) {
   if (!VALID_MONTH_RE.test(monthKey)) return monthKey;
   const [year, month] = monthKey.split('-').map(Number);
-  return MONTH_SHORT.format(new Date(Date.UTC(year, month - 1, 1)));
+  return monthShort(new Date(Date.UTC(year, month - 1, 1)));
 }
 
 export function formatMonthOptionLabel(monthKey) {
   if (!VALID_MONTH_RE.test(monthKey)) return monthKey;
   const [year, month] = monthKey.split('-').map(Number);
-  return MONTH_YEAR.format(new Date(Date.UTC(year, month - 1, 1)));
+  return monthYear(new Date(Date.UTC(year, month - 1, 1)));
 }
 
 export function recentKolkataMonths(now = new Date(), count = 6) {
@@ -139,8 +133,8 @@ export function recentKolkataMonths(now = new Date(), count = 6) {
     const key = utc.toISOString().slice(0, 7);
     months.push({
       key,
-      label: MONTH_SHORT.format(utc),
-      fullLabel: MONTH_YEAR.format(utc)
+      label: monthShort(utc),
+      fullLabel: monthYear(utc)
     });
   }
   return months;
@@ -326,10 +320,14 @@ export function bookingMatchesQuery(request, q) {
     request.serviceName,
     request.area?.name,
     trip?.pickupAddress,
+    trip?.pickupApartment,
+    trip?.pickupLandmark,
     trip?.destination,
     trip?.riderContact?.name,
     trip?.riderContact?.phone,
     answerValue(request.answers, 'pickup_address'),
+    answerValue(request.answers, 'pickup_apartment'),
+    answerValue(request.answers, 'pickup_landmark'),
     answerValue(request.answers, 'destination'),
     request.employee?.displayName
   ];

@@ -2,6 +2,7 @@ import { query } from './db.js';
 import { inTransaction } from './requests.js';
 import { razorpayTestConfig, sqlUtcDate, utcDate } from './checkout-terms.js';
 import { isCapturedPayment, providerId } from './razorpay.js';
+import { bookingNotification } from './notifications.js';
 
 const DAY_MS = 86_400_000;
 const knownAttempts = ['created', 'authorized', 'failed', 'captured', 'refunded'];
@@ -262,20 +263,24 @@ export async function reconcilePayment(id, owner, evidence = {}) {
   });
 }
 
-export async function recordCollection(id, reference, staffId) {
-  return lockedPayment(id, null, async (db, booking, now) => {
-    if (booking.payment_method !== 'offline' || booking.status !== 'completed') return false;
-    if (booking.payment_status === 'paid') return booking.payment_staff_reference === reference;
-    if (booking.payment_status !== 'offline_due') return false;
-    await updatePayment(db, booking, {
-      payment_status: 'paid',
-      payment_staff_action: 'collection',
-      payment_staff_reference: reference,
-      payment_staff_user_id: staffId,
-      payment_staff_at: now
-    });
-    return true;
+// One collection update, shared by the staff endpoint and the driver
+// completing an offline job (AUD-043) inside its own transaction.
+export async function applyCollection(db, booking, reference, staffId, now) {
+  if (booking.payment_method !== 'offline' || booking.status !== 'completed') return false;
+  if (booking.payment_status === 'paid') return booking.payment_staff_reference === reference;
+  if (booking.payment_status !== 'offline_due') return false;
+  await updatePayment(db, booking, {
+    payment_status: 'paid',
+    payment_staff_action: 'collection',
+    payment_staff_reference: reference,
+    payment_staff_user_id: staffId,
+    payment_staff_at: now
   });
+  return true;
+}
+
+export async function recordCollection(id, reference, staffId) {
+  return lockedPayment(id, null, (db, booking, now) => applyCollection(db, booking, reference, staffId, now));
 }
 
 export async function closeDuePayments() {
@@ -283,5 +288,9 @@ export async function closeDuePayments() {
     `SELECT id FROM service_requests WHERE payment_status = 'online_pending' AND payment_deadline <= UTC_TIMESTAMP(6)
      ORDER BY payment_deadline, id LIMIT 100`
   );
-  for (const { id } of rows) await lockedPayment(id, null, enforceDeadline);
+  for (const { id } of rows) {
+    await lockedPayment(id, null, enforceDeadline);
+    // Deadline expiry cancels the booking; tell the customer (AUD-004).
+    try { await bookingNotification(id, 'booking_cancelled', { dedupe: true }); } catch { /* best-effort */ }
+  }
 }

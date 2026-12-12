@@ -14,6 +14,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { after, before, describe, it } from 'node:test';
 import mysql from 'mysql2/promise';
+import sharp from 'sharp';
 import { isTripDate, isTripTime, tripPickupWindow } from '../../shared/driver-trip.mjs';
 
 const TEST_DB = {
@@ -41,8 +42,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.join(here, '..');
 const load = (file) => import(pathToFileURL(path.join(serverRoot, 'src', file)));
 
-const [{ createApp }, { pool, query }, { hashPassword }] = await Promise.all([
-  load('app.js'), load('db.js'), load('auth.js')
+const [{ createApp }, { pool, query }, { hashPassword }, { validateAnswers }] = await Promise.all([
+  load('app.js'), load('db.js'), load('auth.js'), load('services.js')
 ]);
 
 // Synthetic launch configuration for the isolated test database only.
@@ -268,6 +269,30 @@ describe('Hyderabad pickup window rules (spec 0002 AC-1)', () => {
     for (const value of ['00:00', '23:59']) assert.equal(isTripTime(value), true, value);
     for (const value of ['24:00', '07:60', '7:30', '0700', '']) assert.equal(isTripTime(value), false, value);
   });
+
+  it('legacy answers reject a past pickup date and time, like structured mode', () => {
+    const now = new Date('2026-07-15T09:05:00+05:30');
+    const fields = [
+      { key: 'service_date', label: 'Date', type: 'date', required: true },
+      { key: 'start_time', label: 'Start time', type: 'time', required: true }
+    ];
+    const errorsFor = (answers, caseFields = fields) =>
+      validateAnswers(caseFields, answers, now).errors;
+
+    assert.equal(errorsFor({ service_date: '2026-07-14', start_time: '10:00' }).service_date,
+      'Choose a future pickup date.');
+    assert.equal(errorsFor({ service_date: '2026-07-15', start_time: '09:05' }).start_time,
+      'Choose a future pickup time.');
+    assert.deepEqual(errorsFor({ service_date: '2026-07-15', start_time: '09:06' }), {});
+    assert.deepEqual(errorsFor({ service_date: '2030-06-10', start_time: '08:00' }), {});
+
+    const dateOnly = [{ key: 'service_date', label: 'Date', type: 'date', required: true }];
+    assert.equal(errorsFor({ service_date: '2026-07-14' }, dateOnly).service_date,
+      'Choose a future pickup date.');
+    assert.deepEqual(errorsFor({ service_date: '2026-07-15' }, dateOnly), {});
+    assert.equal(errorsFor({ service_date: '2026-13-01', start_time: '10:00' }).service_date,
+      'Pick a date');
+  });
 });
 
 describe('Driver Assist trip choices and rider details (spec 0002)', () => {
@@ -308,7 +333,7 @@ describe('Driver Assist trip choices and rider details (spec 0002)', () => {
     }
   });
 
-  it('AC-4: the public settings expose each category description and rate for the Location step', async () => {
+  it('AC-4: the public settings expose each category description, rate, and original image for Plan', async () => {
     const settings = (await publicDriver()).driverBookingSettings;
     assert.deepEqual(
       settings.tripArea.choices.map(({ id, label, description, ratePerKmPaise }) => (
@@ -321,8 +346,82 @@ describe('Driver Assist trip choices and rider details (spec 0002)', () => {
       ]
     );
     for (const [tripArea, rate] of Object.entries(BASE_RATES)) {
+      assert.equal(settings.tripArea.choices.find(({ id }) => id === tripArea).imageUrl,
+        `/images/trip-category/outline/${tripArea}.png`);
       const reviewed = await preflight(tripPayload(await publicDriver(), { tripArea }));
       assert.equal(reviewed.ratePerKmPaise, rate, tripArea);
+    }
+  });
+
+  it('saves a fourth category and its logo, books it, and stops publishing it when hidden', async () => {
+    const id = 'custom_airport';
+    const label = 'Airport transfer';
+    const image = (await sharp({
+      create: { width: 256, height: 256, channels: 4, background: '#5375cc' }
+    }).png().toBuffer()).toString('base64');
+    const initial = await loadDriver();
+    const settings = clone(initial.driverBookingSettings);
+    const custom = { id, label, visible: true, description: 'Airport rides', ratePerKmPaise: 400, image };
+    settings.tripArea.choices.push({ ...custom, image: 'invalid' });
+    const failure = await putService(400, { ...initial, driverBookingSettings: settings });
+    assert.ok(failure.details[`driverBookingSettings.tripArea.${id}.image`]);
+    settings.tripArea.choices[3] = custom;
+    const { service: saved } = await putService(200, { ...initial, driverBookingSettings: settings });
+    try {
+      const service = await publicDriver();
+      const publicChoice = service.driverBookingSettings.tripArea.choices[3];
+      assert.equal(publicChoice.label, label);
+      assert.equal(publicChoice.ratePerKmPaise, 400);
+      const response = await fetch(origin + publicChoice.imageUrl);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type'), 'image/webp');
+      await response.arrayBuffer();
+      const payload = tripPayload(service, { tripArea: id });
+      const reviewed = await preflight(payload);
+      const { request: booking } = await submitBooking({ ...payload, ...reviewed }, 201);
+      assert.deepEqual(booking.driverBookingSnapshot.choices.tripArea, { id, label });
+
+      process.env.DRIVER_ASSIST_STRUCTURED_BOOKING = 'false';
+      try {
+        const legacyService = await publicDriver();
+        const legacyChoice = legacyService.driverTripArea.choices[3];
+        assert.equal(legacyChoice.imageUrl, publicChoice.imageUrl);
+        assert.equal((await fetch(origin + legacyChoice.imageUrl)).status, 200);
+        const legacyPayload = {
+          serviceId: service.id, quantity: 2, vehicle: payload.vehicle, tripCategoryId: id,
+          answers: {
+            pickup_location: { lat: 17.4, lng: 78.5 },
+            service_date: tripPickupWindow().lastDate,
+            start_time: '12:00'
+          },
+          rider: { kind: 'contact', name: 'Ravi', city: 'Hyderabad', phone: '9876543210' }
+        };
+        const legacyReview = await preflight(legacyPayload);
+        const { request: legacyBooking } = await submitBooking({ ...legacyPayload, quote: legacyReview.quote }, 201);
+        assert.deepEqual(legacyBooking.driverBookingSnapshot.choices.tripArea, { id, label });
+        const { request: edited } = await json(`/customer/requests/${legacyBooking.id}/fields`, 200, {
+          token: customer, method: 'PATCH', body: { customerNote: 'Please call on arrival.' }
+        });
+        assert.deepEqual(edited.driverBookingSnapshot.choices.tripArea, { id, label });
+      } finally {
+        process.env.DRIVER_ASSIST_STRUCTURED_BOOKING = 'true';
+      }
+
+      await saveSettings((next) => {
+        next.tripArea.choices.find((choice) => choice.id === id).visible = false;
+        return next;
+      });
+      assert.equal((await publicDriver()).driverBookingSettings.tripArea.choices.length, 3);
+      assert.equal((await fetch(origin + publicChoice.imageUrl)).status, 404);
+      const adminUrl = saved.driverBookingSettings.tripArea.choices[3].imageUrl;
+      const adminImage = await fetch(origin + adminUrl, { headers: { Authorization: `Bearer ${admin}` } });
+      assert.equal(adminImage.status, 200);
+      await adminImage.arrayBuffer();
+    } finally {
+      await saveSettings((next) => {
+        next.tripArea.choices = next.tripArea.choices.filter((choice) => choice.id !== id);
+        return next;
+      });
     }
   });
 
@@ -532,7 +631,14 @@ describe('Driver Assist trip choices and rider details (spec 0002)', () => {
     seesContact(view.request);
 
     // Completion closes the window again while dispatch and the booker keep it.
-    await json(`/employee/assignments/${offer.id}/complete`, 200, { token: employeeTwo, method: 'POST' });
+    // AUD-052: completing requires the 6-digit trip code, which the owner
+    // sees as tripOtp on the customer payload while the job is in progress.
+    const ownerView = (await json('/customer/requests', 200, { token: customer })).requests
+      .find(({ id }) => id === saved.id);
+    assert.match(ownerView.tripOtp, /^\d{6}$/, 'the owner sees the trip code while in progress');
+    await json(`/employee/assignments/${offer.id}/complete`, 200, {
+      token: employeeTwo, method: 'POST', body: { otp: ownerView.tripOtp }
+    });
     const finished = (await json('/employee/assignments', 200, { token: employeeTwo })).history
       .find(({ request }) => request.id === saved.id);
     contactHidden(finished.request);

@@ -11,8 +11,15 @@ export function normalizePin(pin) {
   }
 }
 
+function syncCategoryChoice(id, current, previous, pending) {
+  const next = current.choices.find((choice) => choice.id === id);
+  const last = previous?.choices.find((choice) => choice.id === id);
+  if (id && (!next || (last && next.label !== last.label))) pending.add('tripArea');
+  return next?.id ?? '';
+}
+
 export function syncDriverDraft(saved, answers, settings, homeDate) {
-  const { settings: previous, pending = [], ...data } = saved || {};
+  const { settings: previous, legacyTripArea, pending = [], ...data } = saved || {};
   const choices = { ...data.choices };
   const trip = { ...data.trip };
   const waiting = new Set(pending);
@@ -20,6 +27,10 @@ export function syncDriverDraft(saved, answers, settings, homeDate) {
   waiting.delete('rider');
 
   for (const group of Object.keys(DRIVER_BOOKING_GROUP_LABELS)) {
+    if (group === 'tripArea') {
+      choices.tripArea = syncCategoryChoice(choices.tripArea, settings.tripArea, legacyTripArea ?? previous?.tripArea, waiting);
+      continue;
+    }
     const options = settings[group].choices;
     if (!previous) {
       choices[group] = settings[group].defaultId;
@@ -32,7 +43,7 @@ export function syncDriverDraft(saved, answers, settings, homeDate) {
         choices[group] = options[0].id;
         waiting.delete(group);
       }
-      if (choices[group] === 'favorite') waiting.add(group);
+      if (choices[group] === 'favorite' && !data.favoriteEmployeeId) waiting.add(group);
     }
     const id = choices[group];
     const option = options.find((choice) => choice.id === id);
@@ -46,8 +57,14 @@ export function syncDriverDraft(saved, answers, settings, homeDate) {
 
   if (!previous) {
     const oldAddress = typeof answers.pickup_address === 'string' ? answers.pickup_address.trim() : '';
+    const oldApartment = typeof answers.pickup_apartment === 'string' ? answers.pickup_apartment.trim() : '';
+    const oldLandmark = typeof answers.pickup_landmark === 'string' ? answers.pickup_landmark.trim() : '';
     const newAddress = trip.pickupAddress?.trim();
     if (!newAddress && oldAddress) trip.pickupAddress = oldAddress;
+    const currentApartment = typeof trip.pickupApartment === 'string' ? trip.pickupApartment.trim() : '';
+    if (!currentApartment && oldApartment) trip.pickupApartment = oldApartment;
+    const currentLandmark = typeof trip.pickupLandmark === 'string' ? trip.pickupLandmark.trim() : '';
+    if (!currentLandmark && oldLandmark) trip.pickupLandmark = oldLandmark;
     if (!trip.destination?.trim() && typeof answers.destination === 'string') trip.destination = answers.destination.trim();
     if (!pin && settings.mapPickup.enabled && (!newAddress || newAddress === oldAddress)) {
       pin = normalizePin(answers.pickup_location);
@@ -80,15 +97,23 @@ export function syncDriverDraft(saved, answers, settings, homeDate) {
 }
 
 export function tripPayload(driver) {
-  const { settings, choices, trip, pin } = driver;
+  const { settings, choices, trip, pin, favoriteEmployeeId } = driver;
   const position = settings.mapPickup.enabled ? normalizePin(pin) : undefined;
   return {
     revision: settings.revision,
     choices,
+    ...(choices.driverPreference === 'favorite' && favoriteEmployeeId
+      ? { favoriteEmployeeId: Number(favoriteEmployeeId) } : {}),
     pickupPin: position,
     trip: {
       pickupAddress: trip.pickupAddress,
+      ...(typeof trip.pickupApartment === 'string' && trip.pickupApartment
+        ? { pickupApartment: trip.pickupApartment } : {}),
+      ...(typeof trip.pickupLandmark === 'string' && trip.pickupLandmark
+        ? { pickupLandmark: trip.pickupLandmark } : {}),
       destination: trip.destination,
+      ...(trip.approxDistanceKm !== undefined && trip.approxDistanceKm !== '' && Number(trip.approxDistanceKm) > 0
+        ? { approxDistanceKm: Number(trip.approxDistanceKm) } : {}),
       ...(choices.timing === 'schedule' && { schedule: trip.schedule }),
       ...(choices.tripType === 'round_trip' && { return: trip.return }),
       ...(choices.rider === 'add_contact' && { riderContact: trip.riderContact })
@@ -104,7 +129,16 @@ export function riderPayload(driver) {
 }
 
 export function selectedCategory(driver) {
-  return driver?.settings.tripArea.choices.find(({ id }) => id === driver.choices.tripArea);
+  const area = driver?.legacyTripArea ?? driver?.settings?.tripArea;
+  return area?.choices.find(({ id }) => id === driver.choices?.tripArea);
+}
+
+export function syncLegacyTripCategory(saved, tripArea) {
+  if (!tripArea) return null;
+  if (saved?.legacyTripArea === tripArea) return saved;
+  const pending = new Set(saved?.pending);
+  const id = syncCategoryChoice(saved?.choices?.tripArea, tripArea, saved?.legacyTripArea ?? saved?.settings?.tripArea, pending);
+  return { ...saved, legacyTripArea: tripArea, choices: { ...saved?.choices, tripArea: id }, pending: [...pending] };
 }
 
 export function reviewTerms(quote, category, ratePerKmPaise = category?.ratePerKmPaise, checkoutTerms) {

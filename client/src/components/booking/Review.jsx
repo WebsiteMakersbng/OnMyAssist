@@ -1,8 +1,10 @@
+import {t, useLocale, localeBcp47 } from '../../i18n.js';
 import { normalizeRiderCity, normalizeRiderPhone, phoneDigits } from '../../../../shared/driver-trip.mjs';
 import { DRIVER_BOOKING_GROUP_LABELS, VEHICLE_LABELS, formatDistanceRate, formatTripDateTime } from '../../driverBooking.js';
 import { normalizePin } from './driverDraft.js';
 import { formatDuration, formatQuantity, formatRate } from '../../api.js';
 import PickupCredit from './PickupCredit.jsx';
+import PolicyLinks from '../PolicyLinks.jsx';
 
 function show(field, value) {
   if (field.type === 'location') {
@@ -12,25 +14,27 @@ function show(field, value) {
     const date = new Date(`${value}T00:00:00`);
     return Number.isNaN(date.getTime())
       ? value
-      : date.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+      : date.toLocaleDateString(localeBcp47(), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
   }
   return String(value ?? '').trim();
 }
 
 function Group({ title, rows, onEdit }) {
+  useLocale();
+  useLocale();
   return (
     <section className="review__group">
       <div className="review__head">
         <h3>{title}</h3>
-        <button type="button" className="text-link" onClick={onEdit} aria-label={`Edit ${title.toLowerCase()}`}>
-          Edit
+        <button type="button" className="text-link" onClick={onEdit} aria-label={`${t('common.edit')} ${title.toLowerCase()}`}>
+          {t('common.edit')}
         </button>
       </div>
       <dl>
         {rows.map((row) => (
           <div key={row.key || row.label}>
             <dt>{row.label}</dt>
-            <dd>{row.value || <span className="muted">Not given</span>}</dd>
+            <dd>{row.value || <span className="muted">{t('review.notGiven')}</span>}</dd>
           </div>
         ))}
       </dl>
@@ -40,7 +44,7 @@ function Group({ title, rows, onEdit }) {
 
 function tripRows({ choices, settings, trip, pin }, bookerName) {
   const rows = Object.entries(DRIVER_BOOKING_GROUP_LABELS)
-    .filter(([group]) => group !== 'rider')
+    .filter(([group]) => group !== 'rider' && group !== 'tripArea')
     .map(([group, label]) => ({
       label,
       value: settings[group].choices.find(({ id }) => id === choices[group])?.label
@@ -49,16 +53,19 @@ function tripRows({ choices, settings, trip, pin }, bookerName) {
   const local = ({ date, time }) => date && time ? formatTripDateTime(`${date}T${time}:00+05:30`) : '';
   return [
     ...rows,
-    { label: 'Pickup address', value: trip.pickupAddress },
-    ...(pickup ? [{ label: 'Pickup pin', value: `${pickup.lat}, ${pickup.lng}` }] : []),
-    { label: 'Map credits', value: <PickupCredit /> },
-    { label: 'Destination', value: trip.destination },
-    ...(choices.timing === 'schedule' && trip.schedule ? [{ label: 'Scheduled pickup', value: local(trip.schedule) }] : []),
+    { label: t('review.pickupAddress'), value: trip.pickupAddress },
+    ...(trip.pickupApartment ? [{ label: t('booking.apartmentFloor'), value: trip.pickupApartment }] : []),
+    ...(trip.pickupLandmark ? [{ label: t('booking.landmark'), value: trip.pickupLandmark }] : []),
+    ...(pickup ? [{ label: t('review.pickupPin'), value: `${pickup.lat}, ${pickup.lng}` }] : []),
+    { label: t('review.mapCredits'), value: <PickupCredit /> },
+    { label: t('booking.destination'), value: trip.destination },
+    ...(trip.approxDistanceKm ? [{ label: t('review.approxDistance'), value: `${trip.approxDistanceKm} km (${t('review.estimateOnly')})` }] : []),
+    ...(choices.timing === 'schedule' && trip.schedule ? [{ label: t('review.scheduledPickup'), value: local(trip.schedule) }] : []),
     ...(choices.tripType === 'round_trip' ? [
-      { label: 'Return to', value: trip.pickupAddress },
-      ...(trip.return?.date && trip.return?.time ? [{ label: 'Return time', value: local(trip.return) }] : [])
+      { label: t('review.returnTo'), value: trip.pickupAddress },
+      ...(trip.return?.date && trip.return?.time ? [{ label: t('review.returnTime'), value: local(trip.return) }] : [])
     ] : []),
-    ...(bookerName ? [{ label: 'Booked by', value: bookerName }] : [])
+    ...(bookerName ? [{ label: t('review.bookedBy'), value: bookerName }] : [])
   ];
 }
 
@@ -69,9 +76,9 @@ function riderRows(rider, bookerName, accountPhone, selfPhone) {
     const phone = validAccountPhone || normalizeRiderPhone(selfPhone) ||
       (typeof selfPhone === 'string' ? selfPhone.trim() : '');
     return [
-      { label: 'Rider', value: 'For me' },
-      ...(bookerName ? [{ label: 'Primary rider', value: bookerName }] : []),
-      { label: 'Rider phone', value: phone }
+      { label: t('review.rider'), value: t('review.forMe') },
+      ...(bookerName ? [{ label: t('review.primaryRider'), value: bookerName }] : []),
+      { label: t('review.riderPhone'), value: phone }
     ];
   }
   const city = normalizeRiderCity(rider.copy?.city);
@@ -79,19 +86,20 @@ function riderRows(rider, bookerName, accountPhone, selfPhone) {
     ? validAccountPhone
     : null;
   return [
-    { label: 'Primary rider', value: rider.copy?.name },
-    { label: 'Rider phone', value: rider.copy?.phone },
-    ...(city ? [{ label: 'Rider city', value: city }] : []),
-    ...(rider.contactId ? [] : [{ label: 'Rider choice', value: 'This trip only' }]),
-    ...(backup ? [{ label: 'Backup booking phone', value: backup }] : [])
+    { label: t('review.primaryRider'), value: rider.copy?.name },
+    { label: t('review.riderPhone'), value: rider.copy?.phone },
+    ...(city ? [{ label: t('review.riderCity'), value: city }] : []),
+    ...(rider.contactId ? [] : [{ label: t('review.riderChoice'), value: t('review.thisTripOnly') }]),
+    ...(backup ? [{ label: t('review.backupPhone'), value: backup }] : [])
   ];
 }
 
 // Everything entered so far, with a way back to each page.
 export default function Review({
   service, steps, areaName, answers, quote, driver, vehicle, ratePending, onConfirmRate, distanceRate,
-  previousReview, bookerName, accountPhone, selfPhone, rider, onEdit
+  previousReview, bookerName, accountPhone, selfPhone, rider, tripCategory, onEdit
 }) {
+  useLocale();
   const checkout = Boolean(service.checkout);
   return (
     <div className="review">
@@ -100,14 +108,18 @@ export default function Review({
         const rows =
           step.id === 'service'
             ? [
-                { label: 'Service', value: service.name },
-                ...(!service.bookingQuantity ? [{ label: 'Booking length', value: formatDuration(service.durationMinutes) }] : [])
+                { label: t('booking.service'), value: service.name },
+                ...(!service.bookingQuantity ? [{ label: t('review.bookingLength'), value: formatDuration(service.durationMinutes) }] : [])
               ]
             : [
-                ...(step.asksArea ? [{ label: 'Area', value: areaName }] : []),
+                ...(step.asksArea ? [{ label: t('review.area'), value: areaName }] : []),
                 ...(step.asksVehicle ? Object.entries(VEHICLE_LABELS).map(([key, label]) => ({
                   label, value: vehicle?.selections[key]?.label
                 })) : []),
+                ...(step.asksTripCategory && tripCategory ? [{
+                  label: t('booking.tripType'),
+                  value: tripCategory.label
+                }] : []),
                 ...(step.asksRider && rider ? riderRows(rider, bookerName, accountPhone, selfPhone) : []),
                 ...(step.asksTrip && driver ? tripRows(driver, bookerName) : []),
                 ...step.fields.map((field) => ({
@@ -117,7 +129,7 @@ export default function Review({
                 })),
                 ...(step.asksQuantity ? [{
                   key: 'bookingQuantity',
-                  label: 'Booking length',
+                  label: t('review.bookingLength'),
                   value: quote ? formatQuantity(quote.quantity, quote.rateUnit) : ''
                 }] : [])
               ];
@@ -130,7 +142,7 @@ export default function Review({
               ? <>Confirm the current rate of {formatRate(service.rateAmount)} per hour.</>
               : <>The hourly rate changed from {formatRate(vehicle.reviewedRateAmount)} to {formatRate(service.rateAmount)} per hour.</>}
           </p>
-          <button type="button" className="btn btn--ghost btn--small" onClick={onConfirmRate}>Confirm current hourly rate</button>
+          <button type="button" className="btn btn--ghost btn--small" onClick={onConfirmRate}>{t('review.confirmHourlyRate')}</button>
         </div>
       )}
       {driver ? (
@@ -138,28 +150,43 @@ export default function Review({
           {previousReview && (
             <p className="alert" role="status">
               The booking terms changed. Review the current terms before sending.
-              {previousReview.quote && <> Previous {checkout ? 'total' : 'hourly subtotal'} {formatRate(previousReview.quote.priceAmount)}.</>}
+              {previousReview.quote && <> Previous {checkout ? 'total' : t('review.hourlySubtotalLower')} {formatRate(previousReview.quote.priceAmount)}.</>}
               {!checkout && previousReview.ratePerKmPaise != null && <> Previous distance rate {formatDistanceRate(previousReview.ratePerKmPaise)}.</>}
             </p>
           )}
           {quote && (
             <>
-              <p className="review__price">{checkout ? 'Booking total' : 'Hourly subtotal'} <strong>{formatRate(quote.priceAmount)}</strong></p>
+              <p className="review__price">{checkout ? t('review.bookingTotal') : t('review.hourlySubtotal')} <strong>{formatRate(quote.priceAmount)}</strong></p>
               <p className="hint">{formatQuantity(quote.quantity, quote.rateUnit)} at {formatRate(quote.rateAmount)} per hour</p>
             </>
           )}
-          {!checkout && distanceRate != null && <p>Distance rate <strong>{formatDistanceRate(distanceRate)}</strong></p>}
+          {!checkout && distanceRate != null && <p>{t('review.distanceRate')} <strong>{formatDistanceRate(distanceRate)}</strong></p>}
+          {!checkout && distanceRate != null && quote && Number(driver.trip?.approxDistanceKm) > 0 && (
+            <>
+              <p className="review__price">
+                {t('review.estimatedTotal')} ({t('review.estimateOnly')}) <strong>{formatRate(quote.priceAmount + Math.round((distanceRate * Number(driver.trip.approxDistanceKm)) / 100))}</strong>
+              </p>
+              <p className="hint">
+                {formatRate(quote.priceAmount)} {t('review.hourlySubtotalLower')} + {formatRate(Math.round((distanceRate * Number(driver.trip.approxDistanceKm)) / 100))}
+                {' '}{t('review.forAbout')} {driver.trip.approxDistanceKm} km {t('review.atRate')} {formatDistanceRate(distanceRate)}. {t('review.distanceBilledOnActual')}
+              </p>
+            </>
+          )}
+          {!checkout && distanceRate != null && !(quote && Number(driver.trip?.approxDistanceKm) > 0) && (
+            <p className="hint">{t('review.distanceBilledOnActual')}</p>
+          )}
           {driver.choices.tripArea && (
             <p className="hint">{driver.settings.tripArea.choices.find(({ id }) => id === driver.choices.tripArea)?.description}</p>
           )}
-          {!checkout && <p className="hint">Dispatch will confirm the total by phone or message.</p>}
+          {!checkout && <p className="hint">{t('review.dispatchConfirmTotal')}</p>}
         </div>
       ) : quote && (
         <div className="review__pricing">
-          <p className="review__price">Booking total <strong>{formatRate(quote.priceAmount)}</strong> · {service.paymentTiming}</p>
+          <p className="review__price">{t('review.bookingTotal')} <strong>{formatRate(quote.priceAmount)}</strong> · {service.paymentTiming}</p>
           <p className="hint">{formatQuantity(quote.quantity, quote.rateUnit)} at {formatRate(quote.rateAmount)} per hour</p>
         </div>
       )}
+      <PolicyLinks keepPageOpen />
     </div>
   );
 }

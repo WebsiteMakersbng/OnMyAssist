@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { RIDER_CITY_MAX_LENGTH } from '../../../../shared/driver-trip.mjs';
@@ -17,10 +18,11 @@ function emptyForm() {
 }
 
 function ContactFormFields({ idPrefix, values, errors, onChange }) {
+  useLocale();
   return (
     <div className="customer-contact-form__grid">
       <div className="field" data-invalid={Boolean(errors.name)}>
-        <label htmlFor={`${idPrefix}-name`}>Contact name</label>
+        <label htmlFor={`${idPrefix}-name`}>{t('rider.contactName')}</label>
         <input
           id={`${idPrefix}-name`}
           value={values.name}
@@ -33,7 +35,7 @@ function ContactFormFields({ idPrefix, values, errors, onChange }) {
         {errors.name && <p className="field__error" id={`${idPrefix}-name-error`}>{errors.name}</p>}
       </div>
       <div className="field" data-invalid={Boolean(errors.phone)}>
-        <label htmlFor={`${idPrefix}-phone`}>Mobile number</label>
+        <label htmlFor={`${idPrefix}-phone`}>{t('register.mobileNumber')}</label>
         <input
           id={`${idPrefix}-phone`}
           type="tel"
@@ -47,7 +49,7 @@ function ContactFormFields({ idPrefix, values, errors, onChange }) {
         {errors.phone && <p className="field__error" id={`${idPrefix}-phone-error`}>{errors.phone}</p>}
       </div>
       <div className="field" data-invalid={Boolean(errors.city)}>
-        <label htmlFor={`${idPrefix}-city`}>City</label>
+        <label htmlFor={`${idPrefix}-city`}>{t('rider.city')}</label>
         <input
           id={`${idPrefix}-city`}
           maxLength={RIDER_CITY_MAX_LENGTH}
@@ -64,6 +66,7 @@ function ContactFormFields({ idPrefix, values, errors, onChange }) {
 }
 
 export default function ContactsPanel({ contactsState }) {
+  useLocale();
   const baseId = useId();
   const location = useLocation();
   const navigate = useNavigate();
@@ -157,8 +160,8 @@ export default function ContactsPanel({ contactsState }) {
       const hiddenByFilter = filterAndSortContacts([saved], filters).contacts.length === 0;
       setLiveStatus(
         hiddenByFilter
-          ? `${saved.name} was saved to your contacts. Current filters hide this contact.`
-          : `${saved.name} was saved to your contacts.`
+          ? `${saved.name} ${t('contacts.savedHiddenTail')}`
+          : `${saved.name} ${t('contacts.savedTail')}`
       );
       window.requestAnimationFrame(() => addButtonRef.current?.focus());
     } catch (failure) {
@@ -170,8 +173,8 @@ export default function ContactsPanel({ contactsState }) {
         addUuidRef.current = null;
         setAddAlert(
           failure.code === 'trip_contact_removed'
-            ? 'This contact was removed. Your list has been refreshed so you can try again.'
-            : 'This contact conflicted with another entry. Check your list and try saving again.'
+            ? t('contacts.removedRefreshed')
+            : t('contacts.conflictNotice')
         );
         refresh();
       } else {
@@ -220,8 +223,8 @@ export default function ContactsPanel({ contactsState }) {
       const hiddenByFilter = filterAndSortContacts([updated], filters).contacts.length === 0;
       setLiveStatus(
         hiddenByFilter
-          ? `${updated.name} was updated. Current filters hide this contact.`
-          : `${updated.name} was updated.`
+          ? `${updated.name} ${t('contacts.updatedHiddenTail')}`
+          : `${updated.name} ${t('contacts.updatedTail')}`
       );
       window.requestAnimationFrame(() => {
         const button = editButtonRefs.current.get(updated.id);
@@ -235,7 +238,7 @@ export default function ContactsPanel({ contactsState }) {
       } else if (failure.code === 'trip_contact_removed' || failure.status === 404 || failure.code === 'trip_contact_conflict') {
         setEditAlert(
           failure.code === 'trip_contact_removed' || failure.status === 404
-            ? 'This contact was removed elsewhere. Your saved contact list has been refreshed.'
+            ? t('contacts.removedElsewhere')
             : failure.message
         );
         refresh();
@@ -259,7 +262,7 @@ export default function ContactsPanel({ contactsState }) {
         setEditErrors({});
         setEditAlert('');
       }
-      setLiveStatus(`${contact.name} was removed from your contacts.`);
+      setLiveStatus(`${contact.name} ${t('contacts.removedTail')}`);
       window.requestAnimationFrame(() => addButtonRef.current?.focus());
     } catch (failure) {
       setRemoveAlert(failure.message);
@@ -276,13 +279,13 @@ export default function ContactsPanel({ contactsState }) {
     <section className="dash-section customer-subpage" aria-busy={loading}>
       <div className="admin-panel__head">
         <div>
-          <h2>Saved contacts</h2>
-          <p>Editing a contact updates future bookings and leaves past trips unchanged.</p>
+          <h2>{t('contacts.savedContactsTitle')}</h2>
+          <p>{t('contacts.editingNote')}</p>
         </div>
         <div className="customer-contacts__head-actions">
           {filters.hasActiveFilters && (
             <button type="button" className="btn btn--ghost btn--small" onClick={resetFilters}>
-              Reset filters
+              {t('common.resetFilters')}
             </button>
           )}
           {!addOpen && (
@@ -293,7 +296,7 @@ export default function ContactsPanel({ contactsState }) {
               disabled={busy}
               onClick={openAddForm}
             >
-              <Plus size={15} /> Add contact
+              <Plus size={15} /> {t('contacts.addContact')}
             </button>
           )}
         </div>
@@ -306,17 +309,17 @@ export default function ContactsPanel({ contactsState }) {
       {staleFailed && (
         <div className="dashboard-feedback customer-stale-notice">
           <p className="alert" role="alert">
-            {errorMessage || 'Could not refresh contacts. Showing your last loaded contacts.'}
+            {errorMessage || t('contacts.refreshFailed')}
           </p>
-          <button type="button" className="btn btn--ghost btn--small" onClick={refresh}>Try again</button>
+          <button type="button" className="btn btn--ghost btn--small" onClick={refresh}>{t('common.tryAgain')}</button>
         </div>
       )}
 
       {addOpen && (
         <form className="builder customer-contact-form" onSubmit={submitAdd} noValidate>
           <div className="customer-contact-form__head">
-            <h3>Add a contact</h3>
-            <p className="hint">Saved contacts are ready to choose in your future Driver Assist bookings.</p>
+            <h3>{t('rider.addContact')}</h3>
+            <p className="hint">{t('contacts.savedReadyText')}</p>
           </div>
           {addAlert && <p className="alert" role="alert">{addAlert}</p>}
           <ContactFormFields
@@ -330,10 +333,10 @@ export default function ContactsPanel({ contactsState }) {
           />
           <div className="rider-fields__actions">
             <button type="submit" ref={addNameRef} className="btn btn--small" disabled={busy}>
-              {busy ? 'Saving…' : 'Save contact'}
+              {busy ? t('rider.saving') : t('rider.saveContact')}
             </button>
             <button type="button" className="btn btn--ghost btn--small" disabled={busy} onClick={cancelAddForm}>
-              Cancel
+              {t('common.cancel')}
             </button>
           </div>
         </form>
@@ -341,44 +344,44 @@ export default function ContactsPanel({ contactsState }) {
 
       {initialError && (
         <div className="dashboard-feedback">
-          <p className="alert" role="alert">{errorMessage || 'Could not load your saved trip contacts.'}</p>
-          <button type="button" className="btn btn--ghost btn--small" onClick={refresh}>Try again</button>
+          <p className="alert" role="alert">{errorMessage || t('contacts.loadFailed')}</p>
+          <button type="button" className="btn btn--ghost btn--small" onClick={refresh}>{t('common.tryAgain')}</button>
         </div>
       )}
 
       {loading && (
-        <p className="loading-note" role="status">Loading your saved trip contacts…</p>
+        <p className="loading-note" role="status">{t('contacts.loading')}</p>
       )}
 
       {contacts && (
         <>
           <div className="dispatch-tools customer-toolbar">
             <label>
-              Search contacts
+              {t('contacts.searchContacts')}
               <span className="customer-search-wrap">
                 <Search size={16} />
                 <input
                   type="search"
                   value={filters.qRaw}
-                  placeholder="Name, mobile, or city"
+                  placeholder={t('contacts.searchPlaceholder')}
                   onChange={(event) => changeParam('q', event.target.value.trim() ? event.target.value : '')}
                 />
               </span>
             </label>
             <label>
-              City
+              {t('rider.city')}
               <select
                 value={filters.cityKey}
                 onChange={(event) => changeParam('city', event.target.value)}
               >
-                <option value="">All cities</option>
+                <option value="">{t('common.allCities')}</option>
                 {cityOptions.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
               </select>
             </label>
             <label>
-              Sort by
+              {t('contacts.sortBy')}
               <select
                 value={filters.sort}
                 onChange={(event) => changeParam('sort', event.target.value === 'name_asc' ? '' : event.target.value)}
@@ -393,8 +396,8 @@ export default function ContactsPanel({ contactsState }) {
           {editingDetached && (
             <form className="builder customer-contact-form" onSubmit={submitEdit} noValidate>
               <div className="customer-contact-form__head">
-                <h3>Edit contact</h3>
-                <p className="hint">Your unsaved edits stay open until you save or cancel.</p>
+                <h3>{t('contacts.editContact')}</h3>
+                <p className="hint">{t('contacts.unsavedEditsNote')}</p>
               </div>
               {editAlert && <p className="alert" role="alert">{editAlert}</p>}
               <ContactFormFields
@@ -408,10 +411,10 @@ export default function ContactsPanel({ contactsState }) {
               />
               <div className="rider-fields__actions">
                 <button type="submit" className="btn btn--small" disabled={busy}>
-                  {busy ? 'Saving…' : 'Save changes'}
+                  {busy ? t('rider.saving') : t('common.saveChanges')}
                 </button>
                 <button type="button" className="btn btn--ghost btn--small" disabled={busy} onClick={cancelEdit}>
-                  Cancel
+                  {t('common.cancel')}
                 </button>
               </div>
             </form>
@@ -420,19 +423,19 @@ export default function ContactsPanel({ contactsState }) {
           {contacts.length === 0 && !filters.hasActiveFilters ? (
             <div className="customer-empty-card">
               <p className="dashboard-empty">
-                No saved trip contacts yet. Add riders you book for so their details stay ready for future bookings.
+                {t('contacts.emptyText')}
               </p>
               {!addOpen && (
                 <button type="button" className="btn btn--small" disabled={busy} onClick={openAddForm}>
-                  <Plus size={15} /> Add your first contact
+                  <Plus size={15} /> {t('contacts.addFirst')}
                 </button>
               )}
             </div>
           ) : visibleContacts.length === 0 ? (
             <div className="customer-empty-card">
-              <p className="dashboard-empty">No saved contacts match these filters.</p>
+              <p className="dashboard-empty">{t('contacts.noMatch')}</p>
               <button type="button" className="btn btn--ghost btn--small" onClick={resetFilters}>
-                Reset filters
+                {t('common.resetFilters')}
               </button>
             </div>
           ) : (
@@ -457,10 +460,10 @@ export default function ContactsPanel({ contactsState }) {
                         />
                         <div className="rider-fields__actions">
                           <button type="submit" className="btn btn--small" disabled={busy}>
-                            {busy ? 'Saving…' : 'Save changes'}
+                            {busy ? t('rider.saving') : t('common.saveChanges')}
                           </button>
                           <button type="button" className="btn btn--ghost btn--small" disabled={busy} onClick={cancelEdit}>
-                            Cancel
+                            {t('common.cancel')}
                           </button>
                         </div>
                       </form>
@@ -496,7 +499,7 @@ export default function ContactsPanel({ contactsState }) {
                                 disabled={busy}
                                 onClick={() => confirmRemove(contact)}
                               >
-                                {busy ? 'Removing…' : 'Confirm remove'}
+                                {busy ? t('rider.removing') : t('contacts.confirmRemove')}
                               </button>
                               <button
                                 type="button"
@@ -507,7 +510,7 @@ export default function ContactsPanel({ contactsState }) {
                                   setRemoveAlert('');
                                 }}
                               >
-                                Cancel
+                                {t('common.cancel')}
                               </button>
                             </div>
                           </div>
@@ -523,7 +526,7 @@ export default function ContactsPanel({ contactsState }) {
                               disabled={busy}
                               onClick={() => startEdit(contact)}
                             >
-                              <Edit size={15} /> Edit
+                              <Edit size={15} /> {t('common.edit')}
                             </button>
                             <button
                               type="button"
@@ -534,7 +537,7 @@ export default function ContactsPanel({ contactsState }) {
                                 setRemoveAlert('');
                               }}
                             >
-                              <Trash size={15} /> Remove
+                              <Trash size={15} /> {t('common.remove')}
                             </button>
                           </div>
                         )}

@@ -1,4 +1,6 @@
+import { t, useLocale } from '../../i18n.js';
 import { DRIVER_BOOKING_GROUP_LABELS } from '../../driverBooking.js';
+import { ChoiceImageEditor } from './VehicleOptionsEditor.jsx';
 
 export function bookingSettingsPayload(settings) {
   if (!settings) return undefined;
@@ -9,7 +11,7 @@ export function bookingSettingsPayload(settings) {
     ])),
     tripArea: {
       ...settings.tripArea,
-      choices: settings.tripArea.choices.map(({ rateInput, description, ...choice }) => {
+      choices: settings.tripArea.choices.map(({ rateInput, description, imageUrl, isNew, ...choice }) => {
         if (rateInput === undefined) return { ...choice, description: description?.trim() || null };
         const input = rateInput.trim();
         const match = /^(\d*)(?:\.(\d{1,2}))?$/.exec(input);
@@ -21,11 +23,12 @@ export function bookingSettingsPayload(settings) {
   };
 }
 
-function ChoiceGroup({ group, title, value, onChange, errors }) {
+function ChoiceGroup({ group, title, value, onChange, errors, token }) {
+  useLocale();
   const error = errors[`driverBookingSettings.${group}`];
   const { defaultId, choices } = value;
   const defaultVisible = choices.some(({ id, visible }) => id === defaultId && visible);
-  const message = error || (!defaultVisible && 'Choose a visible default.');
+  const message = error || (!defaultVisible && t('driverEditor.chooseVisibleDefault'));
   const errorId = `driver-booking-${group}-error`;
 
   function move(index, offset) {
@@ -39,15 +42,21 @@ function ChoiceGroup({ group, title, value, onChange, errors }) {
     onChange({ ...value, choices: choices.map((choice) => choice.id === id ? { ...choice, ...patch } : choice) });
   }
 
+  function addCategory() {
+    const suffix = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    onChange({ ...value, choices: [...choices, { id: `custom_${suffix}`, label: '', visible: true, isNew: true }] });
+  }
+
   return (
     <fieldset className="builder" aria-describedby={message ? errorId : undefined}>
       <legend>{title}</legend>
-      {group === 'driverPreference' && <p className="muted">On demand driver stays visible so every customer can book.</p>}
-      {group === 'tripArea' && <p className="muted">Before enabling structured booking, add a description and a different rate for each category.</p>}
-      {choices.map(({ id, label, visible, description, ratePerKmPaise, rateInput }, index) => {
+      {group === 'driverPreference' && <p className="muted">{t('driverEditor.onDemandText')}</p>}
+      {group === 'tripArea' && <p className="muted">{t('driverEditor.beforeEnablingText')}</p>}
+      {choices.map((choice, index) => {
+        const { id, label, visible, description, ratePerKmPaise, rateInput } = choice;
         const inputId = `driver-booking-${id}`;
         const fixed = id === 'on_demand';
-        const name = label.trim() || id.replaceAll('_', ' ');
+        const name = label.trim() || `Choice ${index + 1}`;
         const path = `driverBookingSettings.tripArea.${id}`;
         const descriptionError = errors[`${path}.description`];
         const rateError = errors[`${path}.ratePerKmPaise`];
@@ -83,6 +92,10 @@ function ChoiceGroup({ group, title, value, onChange, errors }) {
                   />
                   {rateError && <p className="field__error" id={`${inputId}-rate-error`}>{rateError}</p>}
                 </div>
+                <div className="builder__options">
+                  <ChoiceImageEditor choice={choice} token={token} name={t('driverEditor.categoryLogo').replace('{name}', () => name)}
+                    error={errors[`${path}.image`]} onChange={(patch) => update(id, patch)} />
+                </div>
               </>
             )}
             <div className="builder__controls">
@@ -92,16 +105,23 @@ function ChoiceGroup({ group, title, value, onChange, errors }) {
                   checked={visible}
                   disabled={fixed}
                   onChange={(event) => update(id, { visible: event.target.checked })}
-                  aria-label={`Show ${name}`}
+                  aria-label={`${t('driverEditor.showWord')} ${name}`}
                 />
-                Visible
+                {t('driverEditor.visibleWord')}
               </label>
-              <button type="button" className="icon-btn" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Move ${name} up`}>↑</button>
-              <button type="button" className="icon-btn" onClick={() => move(index, 1)} disabled={index === choices.length - 1} aria-label={`Move ${name} down`}>↓</button>
+              <button type="button" className="icon-btn" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`${t('driverEditor.moveWord')} ${name} ${t('driverEditor.upWord')}`}>↑</button>
+              <button type="button" className="icon-btn" onClick={() => move(index, 1)} disabled={index === choices.length - 1} aria-label={`${t('driverEditor.moveWord')} ${name} ${t('driverEditor.downWord')}`}>↓</button>
+              {choice.isNew && <button type="button" className="text-link" onClick={() => onChange({
+                defaultId: defaultId === id ? '' : defaultId,
+                choices: choices.filter((item) => item.id !== id)
+              })}>{t('common.delete')} {name}</button>}
             </div>
           </div>
         );
       })}
+      {group === 'tripArea' && (
+        <button type="button" className="btn btn--ghost btn--small" onClick={addCategory}>{t('driverEditor.addTripCategory')}</button>
+      )}
       <div className="field" data-invalid={String(!defaultVisible)}>
         <label htmlFor={`driver-booking-${group}-default`}>Default for {title.toLowerCase()}</label>
         <select
@@ -111,7 +131,7 @@ function ChoiceGroup({ group, title, value, onChange, errors }) {
           aria-describedby={message ? errorId : undefined}
           onChange={(event) => onChange({ ...value, defaultId: event.target.value })}
         >
-          {!defaultVisible && <option value="" disabled>Choose a default</option>}
+          {!defaultVisible && <option value="" disabled>{t('driverEditor.chooseDefault')}</option>}
           {choices.filter(({ visible }) => visible).map(({ id, label }) => <option value={id} key={id}>{label || id.replaceAll('_', ' ')}</option>)}
         </select>
       </div>
@@ -120,12 +140,13 @@ function ChoiceGroup({ group, title, value, onChange, errors }) {
   );
 }
 
-export default function DriverBookingEditor({ settings, errors, onChange }) {
+export default function DriverBookingEditor({ settings, errors, onChange, token }) {
+  useLocale();
   const { enabled, pinRequired } = settings.mapPickup;
   const mapError = errors['driverBookingSettings.mapPickup'];
   return (
     <fieldset className="builder">
-      <legend>Driver Assist booking settings</legend>
+      <legend>{t('driverEditor.settingsTitle')}</legend>
       {errors.driverBookingSettings && <p className="field__error">{errors.driverBookingSettings}</p>}
       {Object.entries(DRIVER_BOOKING_GROUP_LABELS).map(([group, title]) => (
         <ChoiceGroup
@@ -135,23 +156,24 @@ export default function DriverBookingEditor({ settings, errors, onChange }) {
           value={settings[group]}
           onChange={(value) => onChange(group, value)}
           errors={errors}
+          token={token}
         />
       ))}
       <fieldset className="builder" aria-describedby={mapError ? 'driver-booking-map-error' : undefined}>
-        <legend>Map pickup</legend>
+        <legend>{t('driverEditor.mapPickup')}</legend>
         <div className="form__row">
           <label className="check">
             <input type="checkbox" checked={enabled} onChange={(event) => {
               const enabled = event.target.checked;
               onChange('mapPickup', { enabled, pinRequired: enabled && pinRequired });
             }} />
-            Offer map pickup
+            {t('driverEditor.offerMapPickup')}
           </label>
           <label className="check">
             <input type="checkbox" checked={pinRequired} disabled={!enabled} onChange={(event) => {
               onChange('mapPickup', { enabled, pinRequired: event.target.checked });
             }} />
-            Require a confirmed pin
+            {t('driverEditor.requirePin')}
           </label>
         </div>
         {mapError && <p className="field__error" id="driver-booking-map-error">{mapError}</p>}

@@ -1,16 +1,18 @@
+import { t, useLocale } from '../../i18n.js';
 import { tripPickupWindow } from '../../../../shared/driver-trip.mjs';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { DRIVER_BOOKING_GROUP_LABELS, formatDistanceRate } from '../../driverBooking.js';
-import { normalizePin, selectedCategory } from './driverDraft.js';
+import { DRIVER_BOOKING_GROUP_LABELS } from '../../driverBooking.js';
+import { normalizePin } from './driverDraft.js';
 import PickupPicker from './PickupPicker.jsx';
 
-function TripField({ name, label, value, error, onChange, short, type = 'text', ...options }) {
+function TripField({ name, label, value, error, onChange, short, optional, fieldClassName, type = 'text', ...options }) {
+  useLocale();
   const id = `trip-${name}`;
   const Control = type === 'textarea' ? 'textarea' : 'input';
   return (
-    <div className={`field${short ? ' field--half' : ''}`} data-invalid={Boolean(error)}>
-      <label htmlFor={id}>{label}</label>
+    <div className={`field${short ? ' field--half' : ''}${fieldClassName ? ` ${fieldClassName}` : ''}`} data-invalid={Boolean(error)}>
+      <label htmlFor={id}>{label}{optional && <> <span className="hint">{t('common.optional')}</span></>}</label>
       <Control
         id={id}
         type={Control === 'input' ? type : undefined}
@@ -26,6 +28,7 @@ function TripField({ name, label, value, error, onChange, short, type = 'text', 
 }
 
 function PickupControls({ serviceId, areaId, address, pin, required, error, onPickup }) {
+  useLocale();
   const id = useId();
   const mapButton = useRef(null);
   const opener = useRef(null);
@@ -49,7 +52,7 @@ function PickupControls({ serviceId, areaId, address, pin, required, error, onPi
   return (
     <div className="field" data-invalid={Boolean(error)}>
       <p id={`${id}-policy`} className="hint" role="status">
-        {required ? 'A confirmed pickup pin is required.' : 'A pickup pin is optional.'}
+        {required ? t('booking.pinRequired') : t('booking.pinOptional')}
         {pin && <> Confirmed pin · {pin.lat}, {pin.lng}</>}
       </p>
       {error && <p className="field__error" role="alert" id={`${id}-error`}>{error}</p>}
@@ -64,7 +67,7 @@ function PickupControls({ serviceId, areaId, address, pin, required, error, onPi
             flushSync(() => setMode('map'));
             picker.current?.locate();
           }}
-        >Get my location</button>
+        >{t('booking.getMyLocation')}</button>
         <button
           ref={mapButton}
           className="btn btn--ghost"
@@ -73,7 +76,7 @@ function PickupControls({ serviceId, areaId, address, pin, required, error, onPi
           aria-controls={mode === 'map' ? id : undefined}
           aria-describedby={error ? `${id}-policy ${id}-error` : `${id}-policy`}
           onClick={(event) => toggle(event, 'map')}
-        >Choose pickup on map</button>
+        >{t('booking.choosePickupMap')}</button>
         <button
           className="btn btn--ghost"
           type="button"
@@ -81,13 +84,13 @@ function PickupControls({ serviceId, areaId, address, pin, required, error, onPi
           aria-controls={mode === 'manual' ? id : undefined}
           aria-describedby={error ? `${id}-policy ${id}-error` : `${id}-policy`}
           onClick={(event) => toggle(event, 'manual')}
-        >Enter coordinates</button>
+        >{t('booking.enterCoordinates')}</button>
         {pin && (
           <button className="btn btn--ghost" type="button" onClick={() => {
             onPickup(address, undefined);
             setMode(null);
             mapButton.current?.focus();
-          }}>Clear pickup pin</button>
+          }}>{t('booking.clearPickupPin')}</button>
         )}
       </div>
       {mode && (
@@ -108,12 +111,12 @@ function PickupControls({ serviceId, areaId, address, pin, required, error, onPi
   );
 }
 
-export default function DriverTripFields({ checkout, driver, serviceId, areaId, pickupArea, errors, onChoice, onTrip, onPickup, onConfirm }) {
+export default function DriverTripFields({ driver, serviceId, areaId, pickupArea, errors, favourites = [], onChoice, onTrip, onPickup, onConfirm, onFavourite }) {
+  useLocale();
   const { choices, pending, settings, trip, pin } = driver;
   const { date, lastDate } = tripPickupWindow();
   const scheduled = choices.timing === 'schedule';
   const round = choices.tripType === 'round_trip';
-  const category = selectedCategory(driver);
   function field(name, label, props) {
     const [key, sub] = name.split('.');
     return <TripField
@@ -133,12 +136,12 @@ export default function DriverTripFields({ checkout, driver, serviceId, areaId, 
     const id = `trip-choice-${group}`;
     const options = settings[group].choices;
     const choice = options.find(({ id }) => id === choices[group]);
-    const favoriteUnavailable = group === 'driverPreference' && options.some(({ id }) => id === 'favorite');
     const error = errors[`driverBooking.${group}`] || (pending.includes(group) && (
-      choice ? 'This option changed. Confirm it or choose another.' : 'Your previous option is unavailable. Choose again.'
+      choice ? t('booking.optionChanged') : t('booking.previousOptionUnavailable')
     ));
+    const favoriteError = errors['driverBooking.favoriteEmployeeId'];
     return (
-      <div className="field" key={group} data-invalid={Boolean(error)}>
+      <div className="field" key={group} data-invalid={Boolean(error || favoriteError)}>
         <label htmlFor={id}>{label}</label>
         <select
           id={id}
@@ -146,37 +149,44 @@ export default function DriverTripFields({ checkout, driver, serviceId, areaId, 
           disabled={options.length === 1 && Boolean(choice)}
           required
           aria-invalid={Boolean(error)}
-          aria-describedby={
-            [error && `${id}-error`, favoriteUnavailable && 'trip-favorite-hint', group === 'tripArea' && 'trip-category-rates'].filter(Boolean).join(' ') || undefined
-          }
+          aria-describedby={error ? `${id}-error` : undefined}
           onChange={(event) => onChoice(group, event.target.value)}
         >
-          {!choice && <option value="">Choose…</option>}
-          {options.map(({ id, label }) => <option key={id} value={id} disabled={group === 'driverPreference' && id === 'favorite'}>{label}</option>)}
+          {!choice && <option value="">{t('common.choose')}</option>}
+          {options.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
         </select>
         {error && <p className="field__error" id={`${id}-error`}>{error}</p>}
-        {favoriteUnavailable && <p className="hint" id="trip-favorite-hint">Favorite drivers are currently unavailable. Choose the on demand option.</p>}
+        {group === 'driverPreference' && choices.driverPreference === 'favorite' && (
+          <>
+            <label htmlFor="trip-favourite-driver">{t('booking.favouriteDriver')}</label>
+            <select
+              id="trip-favourite-driver"
+              value={driver.favoriteEmployeeId ?? ''}
+              required
+              aria-invalid={Boolean(favoriteError)}
+              aria-describedby={favoriteError ? 'trip-favourite-error' : 'trip-favourite-hint'}
+              onChange={(event) => onFavourite?.(event.target.value ? Number(event.target.value) : null)}
+            >
+              <option value="">{t('booking.chooseSavedDriver')}</option>
+              {favourites.map((driverEntry) => (
+                <option key={driverEntry.employeeId} value={driverEntry.employeeId}>
+                  {driverEntry.displayName}
+                </option>
+              ))}
+            </select>
+            {favourites.length === 0 && (
+              <p className="hint" id="trip-favourite-hint">
+                {t('booking.noSavedDrivers')}
+              </p>
+            )}
+            {favoriteError && <p className="field__error" id="trip-favourite-error">{favoriteError}</p>}
+          </>
+        )}
         {choice && choice.id !== 'favorite' && pending.includes(group) && (
           <button className="text-link" type="button" onClick={() => onConfirm(group)}>Confirm {choice.label}</button>
         )}
         {group === 'timing' && choices.timing === 'pickup_now' && (
-          <p className="hint">We’ll request the earliest available driver. Dispatch will confirm availability and give you a pickup estimate.</p>
-        )}
-        {group === 'tripArea' && (
-          <>
-            <dl className="trip-categories" id="trip-category-rates">
-              {options.map(({ id, label, description, ratePerKmPaise }) => (
-                <div key={id}>
-                  <dt>{label}{!checkout && <> · {formatDistanceRate(ratePerKmPaise)}</>}</dt>
-                  <dd>{description}</dd>
-                </div>
-              ))}
-            </dl>
-            {!checkout && category && <p className="hint" role="status">
-              Selected distance rate <strong>{formatDistanceRate(category.ratePerKmPaise)}</strong>
-            </p>}
-            {!checkout && <p className="hint">Dispatch will confirm the billable distance and total by phone or message.</p>}
-          </>
+          <p className="hint">{t('booking.earliestDriverText')}</p>
         )}
       </div>
     );
@@ -189,9 +199,9 @@ export default function DriverTripFields({ checkout, driver, serviceId, areaId, 
           {choiceField('timing')}
           {scheduled && (
             <>
-              <p className="hint">Pickup times are in Hyderabad time. You can schedule up to one calendar month ahead.</p>
-              {field('schedule.date', 'Pickup date', { type: 'date', min: date, max: lastDate, required: true })}
-              {field('schedule.time', 'Pickup time', { type: 'time', required: true })}
+              <p className="hint">{t('booking.pickupTimeNote')}</p>
+              {field('schedule.date', t('booking.pickupDate'), { type: 'date', min: date, max: lastDate, required: true })}
+              {field('schedule.time', t('booking.pickupTime'), { type: 'time', required: true })}
             </>
           )}
         </div>
@@ -199,7 +209,11 @@ export default function DriverTripFields({ checkout, driver, serviceId, areaId, 
       </div>
 
       {pickupArea}
-      {field('pickupAddress', 'Pickup address', { type: 'textarea', maxLength: 500, required: true })}
+      <div className="pickup-address-fields">
+        {field('pickupAddress', t('booking.pickupAddress'), { maxLength: 500, required: true, fieldClassName: 'field--pickup-street' })}
+        {field('pickupApartment', t('booking.apartmentFloor'), { maxLength: 255, optional: true, fieldClassName: 'field--pickup-secondary' })}
+        {field('pickupLandmark', t('booking.landmark'), { maxLength: 255, optional: true, fieldClassName: 'field--pickup-secondary' })}
+      </div>
       {map.enabled && (
         <PickupControls
           key={`${serviceId}:${settings.revision}`}
@@ -215,25 +229,26 @@ export default function DriverTripFields({ checkout, driver, serviceId, areaId, 
       {pending.includes('pickupPin') && (
         <div className="field" data-invalid={!map.enabled && Boolean(pinError)}>
           <p className="hint" id="trip-pin-policy">
-            {map.pinRequired ? 'Pickup now requires a valid pin.' : 'The pickup pin policy changed. Check your pickup address.'}
+            {map.pinRequired ? t('booking.pinNowRequired') : t('booking.pinPolicyChanged')}
           </p>
           {(!map.pinRequired || normalizePin(pin)) && (
             <button className="text-link" type="button" aria-describedby="trip-pin-policy" onClick={() => onConfirm('pickupPin')}>
-              Confirm pickup
+              {t('booking.confirmPickup')}
             </button>
           )}
         </div>
       )}
-      {field('destination', 'Destination', { type: 'textarea', maxLength: 500, required: true })}
+      {field('destination', t('booking.destination'), { type: 'textarea', maxLength: 500, required: true })}
+      {field('approxDistanceKm', t('booking.approxDistanceKm'), { type: 'number', min: '0.1', step: '0.1', optional: true })}
+      <p className="hint">{t('booking.distanceEstimateNote')}</p>
 
       {round && (
         <>
-          <p className="hint">Your driver returns to the pickup address. You can add a return date and time in Hyderabad time.</p>
-          {field('return.date', 'Return date (optional)', { type: 'date', short: true, min: scheduled ? trip.schedule?.date || date : date })}
-          {field('return.time', 'Return time (optional)', { type: 'time', short: true })}
+          <p className="hint">{t('booking.returnNote')}</p>
+          {field('return.date', t('booking.returnDateOptional'), { type: 'date', short: true, min: scheduled ? trip.schedule?.date || date : date })}
+          {field('return.time', t('booking.returnTimeOptional'), { type: 'time', short: true })}
         </>
       )}
-      {choiceField('tripArea')}
       {choiceField('driverPreference')}
     </div>
   );

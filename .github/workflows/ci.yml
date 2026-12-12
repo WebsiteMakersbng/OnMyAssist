@@ -1,0 +1,161 @@
+# Release-readiness CI for OnMyAssist.
+#
+# Jobs:
+#   build-and-client  production build + client unit tests + prod audit
+#   server-tests      full server suite against a disposable MySQL service
+#   e2e-smoke         Playwright smoke + authenticated role journeys
+#                     (client/e2e/roles.spec.js: forced password change,
+#                     booking, admin assignment, employee acceptance)
+#                     against the production single-server build backed
+#                     by a disposable DEMO_SEED fixture database
+#
+# Server tests create random `onmyassist_test_*` databases from
+# server/sql/schema.sql and drop them afterwards. They never touch a
+# development or production database. The test database password MUST be
+# non-empty: several suites read OMA_TEST_DB_PASSWORD with `||` instead of
+# `??`, so an empty value silently becomes "oma-test" (see
+# docs/operations/runbook.md, "Test database trap").
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-client:
+    name: Build and client tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --include=dev
+
+      - name: Production build
+        run: npm run build
+
+      - name: Client tests
+        run: npm test --workspace client
+
+      # Release gate: production dependencies must stay free of known
+      # vulnerabilities. A failure here blocks release until deps are fixed.
+      - name: Audit production dependencies
+        run: npm audit --omit=dev
+
+  server-tests:
+    name: Server tests (disposable MySQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          # Test-only credential for the throwaway service container.
+          MYSQL_ROOT_PASSWORD: oma-test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -u root -poma-test"
+          --health-interval=5s --health-timeout=5s --health-retries=24
+    env:
+      OMA_TEST_DB_HOST: 127.0.0.1
+      OMA_TEST_DB_PORT: "3306"
+      OMA_TEST_DB_USER: root
+      OMA_TEST_DB_PASSWORD: oma-test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --include=dev
+
+      - name: Server tests
+        run: npm test --workspace server
+
+  e2e-smoke:
+    name: E2E smoke (disposable fixture)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: oma-test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -u root -poma-test"
+          --health-interval=5s --health-timeout=5s --health-retries=24
+    env:
+      # The server under test runs the production single-server path
+      # (Express serves client/dist). The fixture database is seeded in
+      # development mode below, then reused here; DEMO_SEED itself is
+      # ignored in production by design.
+      NODE_ENV: production
+      PORT: "4417"
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: oma-test
+      DB_NAME: onmyassist_e2e_ci
+      CORS_ORIGIN: http://127.0.0.1:4417
+      PLAYWRIGHT_BASE_URL: http://127.0.0.1:4417
+      DRIVER_ASSIST_STRUCTURED_BOOKING: "true"
+      DRIVER_ASSIST_CHECKOUT: sandbox
+      # Tells client/playwright.config.js to start the server itself.
+      PLAYWRIGHT_WEB_SERVER: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --include=dev
+
+      - name: Production build
+        run: npm run build
+
+      - name: Seed disposable fixture database
+        env:
+          OMA_E2E_DB_HOST: 127.0.0.1
+          OMA_E2E_DB_PORT: "3306"
+          OMA_E2E_DB_USER: root
+          OMA_E2E_DB_PASSWORD: oma-test
+          OMA_E2E_DB_NAME: onmyassist_e2e_ci
+        run: node client/e2e/fixtures/reset-fixture.mjs
+
+      - name: Install Playwright Chromium
+        working-directory: client
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright smoke tests
+        run: npm run test:e2e --workspace client
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: client/playwright-report/
+          if-no-files-found: ignore

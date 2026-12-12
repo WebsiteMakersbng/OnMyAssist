@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <g stroke="rgba(255,255,255,0.13)" stroke-width="2" stroke-linejoin="round">
+    <polygon points="0,0 360,0 90,300" fill="rgba(255,255,255,0.105)"/>
+    <polygon points="360,0 500,250 90,300" fill="rgba(10,34,71,0.02)"/>
+    <polygon points="360,0 760,70 500,250" fill="rgba(255,255,255,0.068)"/>
+    <polygon points="760,70 930,320 500,250" fill="rgba(255,255,255,0.125)"/>
+    <polygon points="760,70 1200,0 1200,240" fill="rgba(10,34,71,0.015)"/>
+    <polygon points="760,70 1200,240 930,320" fill="rgba(255,255,255,0.085)"/>
+    <polygon points="0,0 90,300 0,900" fill="rgba(255,255,255,0.077)"/>
+    <polygon points="90,300 0,620 0,900" fill="rgba(10,34,71,0.015)"/>
+    <polygon points="90,300 500,250 320,580" fill="rgba(255,255,255,0.115)"/>
+    <polygon points="90,300 320,580 0,620" fill="rgba(10,34,71,0.013)"/>
+    <polygon points="500,250 930,320 700,650" fill="rgba(10,34,71,0.013)"/>
+    <polygon points="500,250 700,650 320,580" fill="rgba(255,255,255,0.092)"/>
+    <polygon points="930,320 1200,240 1080,590" fill="rgba(255,255,255,0.062)"/>
+    <polygon points="930,320 1080,590 700,650" fill="rgba(255,255,255,0.11)"/>
+    <polygon points="0,620 320,580 260,900" fill="rgba(255,255,255,0.1)"/>
+    <polygon points="0,620 260,900 0,900" fill="rgba(10,34,71,0.018)"/>
+    <polygon points="320,580 700,650 640,860" fill="rgba(10,34,71,0.022)"/>
+    <polygon points="320,580 640,860 260,900" fill="rgba(255,255,255,0.075)"/>
+    <polygon points="700,650 1080,590 1200,900" fill="rgba(255,255,255,0.12)"/>
+    <polygon points="700,650 1200,900 640,860" fill="rgba(10,34,71,0.018)"/>
+  </g>
+</svg>
