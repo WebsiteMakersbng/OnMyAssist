@@ -33,7 +33,9 @@ export function useEmployeeAvailability(token) {
     }
 
     load();
-    const timer = window.setInterval(load, 10000);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) load();
+    }, 10000);
     return () => {
       versionRef.current += 1;
       window.clearInterval(timer);

@@ -202,6 +202,13 @@ const requests = [
       destination: 'Kondapur' } }
 ];
 
+// validateAnswers rejects past pickups against real `now`, but these fixtures
+// include completed/cancelled history (down to dateIn(-5)). Anchor validation
+// one day before the earliest fixture date so history seeds as-is.
+const VALIDATION_NOW = new Date(
+  Math.min(...requests.map((r) => Date.parse(`${r.answers.service_date}T00:00:00Z`))) - DAY_MS
+);
+
 // [submission number, payout amount] — other completed jobs stay unpaid on purpose.
 const payouts = [[6, 600], [20, 250]];
 
@@ -316,7 +323,7 @@ await inTransaction(async (db) => {
     if (quoteError) throw new Error(`Request ${spec.n} (${spec.service}): ${quoteError}`);
     // Driver Assist stores answers without `transmission` (kept in the vehicle snapshot).
     const fields = service.formFields;
-    const { errors, values } = validateAnswers(fields, spec.answers);
+    const { errors, values } = validateAnswers(fields, spec.answers, VALIDATION_NOW);
     if (Object.keys(errors).length) throw new Error(`Request ${spec.n} answers invalid: ${JSON.stringify(errors)}`);
 
     let snapshot = null;

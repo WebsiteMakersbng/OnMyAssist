@@ -3,6 +3,7 @@
 // ({ pending, active, history }), each item { id, status, note, assignedAt,
 // respondedAt, request }. Charts and filters derive from the loaded groups,
 // exactly like the customer overview derives from /customer/requests.
+import { localizedLabels, t } from '../../i18n.js';
 import {
   clearSectionQueryParams,
   customerGreeting,
@@ -24,46 +25,60 @@ export {
   VALID_MONTH_RE
 };
 
-export const EMPLOYEE_SECTIONS = ['offers', 'current', 'availability', 'history'];
+export const EMPLOYEE_SECTIONS = ['offers', 'open', 'current', 'availability', 'history', 'earnings', 'profile'];
+
+// Office contact (AUD-067): the same number the footer and booking page use.
+export const OFFICE_PHONE_LABEL = '+91 40 1234 5678';
+export const OFFICE_PHONE_TEL = 'tel:+914012345678';
+export const OFFICE_WHATSAPP_URL = 'https://wa.me/914012345678';
 
 export const EMPLOYEE_ROUTE_META = {
   '': {
-    documentTitle: 'Driver dashboard: OnMyAssist',
-    title: 'Your assignments',
-    intro: 'See new offers, current jobs, and assignment activity at a glance.'
+    get documentTitle() { return t('title.driverDashboard'); },
+    get title() { return t('meta.employeeTitle'); },
+    get intro() { return t('meta.employeeIntro'); }
   },
   offers: {
-    documentTitle: 'New offers: OnMyAssist',
-    title: 'New offers',
-    intro: 'Assignments waiting for your answer. Accept or decline each offer.'
+    get documentTitle() { return t('title.newJobOffers'); },
+    get title() { return t('nav.newJobOffers'); },
+    get intro() { return t('meta.offersIntro'); }
+  },
+  open: {
+    get documentTitle() { return t('title.openJobs'); },
+    get title() { return t('nav.openJobs'); },
+    get intro() { return t('meta.openJobsIntro'); }
   },
   current: {
-    documentTitle: 'Current jobs: OnMyAssist',
-    title: 'Current jobs',
-    intro: 'Jobs you accepted. Start the job, then mark it completed when done.'
+    get documentTitle() { return t('title.currentJobs'); },
+    get title() { return t('nav.currentJobs'); },
+    get intro() { return t('meta.currentJobsIntro'); }
   },
   availability: {
-    documentTitle: 'Availability: OnMyAssist',
-    title: 'Availability',
-    intro: 'Go online for the services you are ready to take.'
+    get documentTitle() { return t('title.availability'); },
+    get title() { return t('nav.availability'); },
+    get intro() { return t('avail.goOnlineText'); }
   },
   history: {
-    documentTitle: 'Job history: OnMyAssist',
-    title: 'Job history',
-    intro: 'Past assignments and your replies, newest first.'
+    get documentTitle() { return t('title.jobHistory'); },
+    get title() { return t('nav.jobHistory'); },
+    get intro() { return t('meta.jobHistoryIntro'); }
+  },
+  earnings: {
+    get documentTitle() { return t('title.earnings'); },
+    get title() { return t('nav.earnings'); },
+    get intro() { return t('meta.earningsIntro'); }
+  },
+  profile: {
+    get documentTitle() { return t('title.yourProfile'); },
+    get title() { return t('profile.yourProfile'); },
+    get intro() { return t('meta.employeeProfileIntro'); }
   }
 };
 
-export const OUTCOME_LABELS = {
-  offers: 'New offers',
-  accepted: 'Accepted',
-  in_progress: 'In progress',
-  completed: 'Completed',
-  declined: 'Declined',
-  withdrawn: 'Withdrawn'
-};
-
 export const ALL_OUTCOMES = ['offers', 'accepted', 'in_progress', 'completed', 'declined', 'withdrawn'];
+
+// AUD-061: values resolve through the active locale dictionary.
+export const OUTCOME_LABELS = localizedLabels(ALL_OUTCOMES, 'outcome');
 export const CURRENT_OUTCOMES = ['accepted', 'in_progress'];
 export const HISTORY_OUTCOMES = ['completed', 'declined', 'withdrawn'];
 
@@ -411,4 +426,74 @@ export function reconcileEmployeeHash({ hash, section, searchParams, data }) {
     };
   }
   return { action: 'focus', kind, id };
+}
+
+// --- Batch 8 (AUD-049/067) helpers ---
+
+const KOLKATA_DATE_PARTS = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'
+});
+
+export function istDateKey(instant) {
+  if (!instant) return '';
+  const date = instant instanceof Date ? instant : new Date(instant);
+  if (!Number.isFinite(date.getTime())) return '';
+  const parts = KOLKATA_DATE_PARTS.formatToParts(date);
+  const year = parts.find((part) => part.type === 'year')?.value;
+  const month = parts.find((part) => part.type === 'month')?.value;
+  const day = parts.find((part) => part.type === 'day')?.value;
+  return year && month && day ? `${year}-${month}-${day}` : '';
+}
+
+export function pickupInstantOf(item) {
+  const at = item?.request?.driverBookingSnapshot?.trip?.scheduleAt;
+  const ms = at ? Date.parse(at) : NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+// Current jobs grouped Today / Upcoming by pickup schedule (IST date);
+// unscheduled jobs sort last within Upcoming. Input order is preserved
+// inside each group (the server sorts by pickup ascending).
+export function groupCurrentJobs(items, now = new Date()) {
+  const todayKey = istDateKey(now);
+  const today = [];
+  const upcoming = [];
+  for (const item of items ?? []) {
+    const pickup = pickupInstantOf(item);
+    const key = pickup == null ? '' : istDateKey(new Date(pickup));
+    if (key && key <= todayKey) today.push(item);
+    else upcoming.push(item);
+  }
+  return { today, upcoming };
+}
+
+// Location sharing throttle (AUD-051): post a fix at most every 30s,
+// or sooner once the driver moved 100m from the last posted fix.
+export const LOCATION_SHARE_INTERVAL_MS = 30000;
+export const LOCATION_SHARE_MOVE_M = 100;
+
+export function locationFixMovedMeters(a, b) {
+  if (!a || !b) return Number.POSITIVE_INFINITY;
+  const toRad = (degrees) => (degrees * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h = sinLat * sinLat
+    + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng;
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export function shouldShareLocationFix(last, fix, now = Date.now()) {
+  if (!last) return true;
+  if (now - last.at >= LOCATION_SHARE_INTERVAL_MS) return true;
+  return locationFixMovedMeters(last, fix) >= LOCATION_SHARE_MOVE_M;
+}
+
+// True once the driver has accepted at least one job (onboarding
+// checklist hides after that, AUD-067).
+export function hasAcceptedJob(data) {
+  if (!data) return false;
+  if ((data.active ?? []).length > 0) return true;
+  return (data.history ?? []).some((item) => item.status === 'accepted');
 }

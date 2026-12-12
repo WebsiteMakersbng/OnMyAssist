@@ -1,6 +1,12 @@
 .login-page {
   padding-block: clamp(24px, 6vw, 76px);
-  background: var(--bg-soft);
+  background-color: #dde7ee;
+  background-image:
+    linear-gradient(rgb(255 255 255 / 62%), rgb(255 255 255 / 62%)),
+    url("/images/login-map-texture.webp");
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
 }
 
 .login-card {
@@ -64,6 +70,14 @@
   width: 100%;
 }
 
+.login-card__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  margin-top: var(--s-3);
+}
+
 .login-card__aside {
   grid-area: aside;
   position: relative;
@@ -75,8 +89,8 @@
   overflow: hidden;
   padding: clamp(22px, 4vw, 42px);
   border-radius: 18px;
-  background: radial-gradient(ellipse at 88% 100%, var(--deep-2), transparent 72%), var(--ink);
-  color: var(--text-invert);
+  background: var(--accent-wash);
+  color: var(--ink);
 }
 
 .login-card__motion {
@@ -88,15 +102,16 @@
   width: min(100%, 350px);
   height: auto;
   margin-inline: auto;
+  border: 1px solid var(--line);
   border-radius: var(--radius-control);
-  background: var(--bg);
+  background: #ffffff;
 }
 
 .login-card__motion-toggle {
   padding: 5px 0;
   border: 0;
   background: transparent;
-  color: var(--text-invert-muted);
+  color: var(--text-muted);
   font-size: 0.75rem;
   cursor: pointer;
 }
@@ -105,7 +120,7 @@
   text-decoration: underline;
 }
 
-@media (max-width: 740px) {
+@media (max-width: 46.25rem) {
   .login-card {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "form" "aside";

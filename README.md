@@ -4,8 +4,8 @@ Marketing site for OnMyAssist, a Hyderabad service that places **vetted drivers,
 officers, and home help** with families and businesses.
 
 Four public pages, one enquiry form, a role-based demo sign-in, and a small API that reads
-services from MySQL. There are no payments. Sign-in is demo-only: three
-seeded accounts, scrypt-hashed passwords, in-memory session tokens.
+services from MySQL. Bookings can be paid online via Razorpay or offline. Sign-in is demo-only: three
+seeded accounts, scrypt-hashed passwords, and database-backed session tokens in an httpOnly cookie.
 
 ## Stack
 
@@ -20,7 +20,7 @@ client/                 React app
   public/images/        Photography used on the site
   src/
     api.js              Fetch wrapper and rate formatting
-    auth/               AuthContext: session state and localStorage persistence
+    auth/               AuthContext: session state and user-profile persistence
     components/         Header, Footer, Wordmark, Icons
     pages/              Home, Services, About, Contact, Login, Dashboard, NotFound
     styles.css          Design tokens and all styling
@@ -52,6 +52,12 @@ Vite proxies `/api` to Express. For a single production server:
 npm run build
 NODE_ENV=production npm start   # http://localhost:4000 serves the API and the built site
 ```
+
+CI (`.github/workflows/ci.yml`) runs the build, client tests, server tests
+against a disposable MySQL, and a Playwright smoke test on every push.
+Deployment, staging/live gates, backups, and incident handling for the
+production server are documented in
+[docs/operations/runbook.md](docs/operations/runbook.md).
 
 ## Database
 
@@ -94,8 +100,9 @@ customer's own dashboard, which lists requests only.
 
 `/login` has three tabs — Customer, Driver, Admin — backed by the seeded demo accounts below.
 Pick the tab that matches the account; signing in with valid credentials under the wrong tab
-returns a 403. Sessions are in-memory tokens with a 24 hour TTL (no cookies, no JWT), kept in
-`localStorage` under `oma.auth`.
+returns the generic 401 for bad credentials. Sessions are database-backed tokens with a 24 hour
+TTL, sent to browsers as an httpOnly cookie; only the user profile is kept in `localStorage`
+under `oma.auth`.
 
 | Role | Username | Password |
 | --- | --- | --- |
@@ -116,12 +123,13 @@ Dashboards live at `/dashboard/customer`, `/dashboard/driver`, and `/dashboard/a
 | POST | `/api/customer/requests` | Creates a booking request (customer sign-in) |
 | POST | `/api/enquiries` | Contact form submission |
 | POST | `/api/auth/login` | Role-based sign-in, returns `{ token, user }` |
-| GET | `/api/auth/me` | Current user, requires `Authorization: Bearer <token>` |
+| GET | `/api/auth/me` | Current user, requires the session cookie or `Authorization: Bearer <token>` |
 | POST | `/api/auth/logout` | Invalidates the session token |
 
 `POST /api/auth/login` takes `{ role, username, password }` and returns `401` for bad
-credentials, `403` when the credentials are valid but the account's role differs from the
-selected tab, and `400` with per-field `details` when input is missing.
+credentials, including when the credentials are valid but the account's role differs from the
+selected tab, `403` when the account is switched off, and `400` with per-field `details` when
+input is missing.
 
 `POST /api/enquiries` validates server-side and returns `400` with a per-field `details`
 object when input is invalid:

@@ -1,19 +1,42 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
-import { Alert, ArrowRight, Clock, Inbox, Phone, Pin } from '../components/Icons.jsx';
+import { useAuth } from '../auth/AuthContext.jsx';
+import { Alert, ArrowRight, Calendar, Clock, Inbox, Phone, Pin } from '../components/Icons.jsx';
 import './public-pages.css';
+import { t, useLocale } from '../i18n.js';
 
-const emptyForm = { name: '', email: '', phone: '', serviceSlug: '', message: '' };
+const emptyForm = { name: '', email: '', phone: '', serviceSlug: '', message: '', website: '' };
 
 export default function ContactPage() {
+  useLocale();
   const [searchParams] = useSearchParams();
-  const [form, setForm] = useState({ ...emptyForm, serviceSlug: searchParams.get('service') || '' });
+  const { user } = useAuth();
+  const bookingReference = searchParams.get('booking') || '';
+  const [form, setForm] = useState({
+    ...emptyForm,
+    serviceSlug: searchParams.get('service') || '',
+    // In-context help (AUD-026): per-booking Get help links arrive with
+    // the booking reference; start the message from that skeleton.
+    ...(bookingReference ? { message: `${t('contact.regardingBooking')} ${bookingReference}: ` } : {})
+  });
   const [services, setServices] = useState([]);
   const [errors, setErrors] = useState({});
   const [status, setStatus] = useState('idle');
   const [submitError, setSubmitError] = useState('');
   const [receipt, setReceipt] = useState(null);
+
+  // Signed-in account details prefill the enquiry (AUD-026); fields the
+  // visitor already typed are never overwritten.
+  useEffect(() => {
+    if (!user) return;
+    setForm((current) => ({
+      ...current,
+      name: current.name || user.displayName || '',
+      email: current.email || user.email || '',
+      phone: current.phone || user.phone || ''
+    }));
+  }, [user]);
 
   useEffect(() => {
     let active = true;
@@ -36,6 +59,14 @@ export default function ContactPage() {
       return next;
     });
   };
+
+  function handleBurstClick(event) {
+    const button = event.currentTarget;
+    button.classList.remove('is-burst');
+    void button.offsetWidth;
+    button.classList.add('is-burst');
+    window.setTimeout(() => button.classList.remove('is-burst'), 500);
+  }
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -63,32 +94,24 @@ export default function ContactPage() {
 
   return (
     <div className="public-page">
-      <div className="catalog-top">
-        <div className="shell catalog-hero contact-hero">
-          <header className="catalog-hero__copy">
-            <p className="catalog-hero__badge"><Phone size={15} /> Contact OnMyAssist</p>
-            <h1>Talk to a coordinator.</h1>
-            <p>Tell us what you need, when you need it, and where in Hyderabad. We’ll reply the same working day with the next steps.</p>
-          </header>
-          <div className="contact-hero__hours">
-            <Clock size={24} />
-            <h2>Coordinator hours</h2>
-            <p>Monday to Saturday, 8am to 9pm</p>
-            <p>Sunday, 9am to 6pm</p>
-            <p className="contact-hero__note">Bookings made after hours are confirmed the next morning.</p>
-          </div>
+      <section className="contact-page-hero" aria-labelledby="contact-title">
+        <img className="contact-page-hero__image" src="/images/hero-driver.jpg" alt="" width="1600" height="1067" fetchPriority="high" />
+        <div className="shell contact-page-hero__copy">
+          <h1 id="contact-title">{t('contact.title')}</h1>
+          <p>{t('contact.intro')}</p>
+          <p className="contact-page-hero__hours"><Clock size={16} /> {t('contact.hours')}</p>
         </div>
-      </div>
+      </section>
       <div className="shell catalog-process">
         <div className="contact-grid">
           <section className="contact-panel" id="enquiry" aria-labelledby="enquiry-title">
             <div className="catalog-heading">
-              <h2 id="enquiry-title">Send an enquiry</h2>
-              {status !== 'success' && <p>Ask about a service or get help with an existing booking.</p>}
+              <h2 id="enquiry-title">{t('common.sendEnquiry')}</h2>
+              {status !== 'success' && <p>{t('contact.panelIntro')}</p>}
             </div>
             {status === 'success' ? (
               <div className="success" role="status">
-                <h2>Your enquiry is with a coordinator.</h2>
+                <h2>{t('contact.sentTitle')}</h2>
                 <p>
                   We reply to {receipt.email} within the working day. If the job is
                   urgent, call the number on this page and quote the reference below.
@@ -103,7 +126,7 @@ export default function ContactPage() {
                       setReceipt(null);
                     }}
                   >
-                    Send another enquiry
+                    {t('contact.sendAnother')}
                   </button>
                 </p>
               </div>
@@ -113,7 +136,7 @@ export default function ContactPage() {
                   <div className="alert" role="alert">
                     <Alert />
                     <div>
-                      <strong>We could not send that.</strong>
+                      <strong>{t('contact.sendFailed')}</strong>
                       <div>{submitError}</div>
                     </div>
                   </div>
@@ -121,7 +144,7 @@ export default function ContactPage() {
 
                 <div className="form__row">
                   <div className="field" data-invalid={fieldState('name')}>
-                    <label htmlFor="name">Your name</label>
+                    <label htmlFor="name">{t('contact.yourName')}</label>
                     <input
                       id="name"
                       name="name"
@@ -137,7 +160,7 @@ export default function ContactPage() {
                   </div>
 
                   <div className="field" data-invalid={fieldState('email')}>
-                    <label htmlFor="email">Email</label>
+                    <label htmlFor="email">{t('contact.email')}</label>
                     <input
                       id="email"
                       name="email"
@@ -156,7 +179,7 @@ export default function ContactPage() {
                 <div className="form__row">
                   <div className="field" data-invalid={fieldState('phone')}>
                     <label htmlFor="phone">
-                      Phone <span className="hint">(optional)</span>
+                      {t('contact.phone')} <span className="hint">{t('common.optional')}</span>
                     </label>
                     <input
                       id="phone"
@@ -172,17 +195,17 @@ export default function ContactPage() {
                   </div>
 
                   <div className="field">
-                    <label htmlFor="serviceSlug">Service</label>
+                    <label htmlFor="serviceSlug">{t('contact.serviceLabel')}</label>
                     <select
                       id="serviceSlug"
                       name="serviceSlug"
                       value={form.serviceSlug}
                       onChange={update('serviceSlug')}
                     >
-                      <option value="">Not sure yet</option>
+                      <option value="">{t('contact.notSureYet')}</option>
                       {services.map((service) => (
                         <option key={service.slug} value={service.slug}>
-                          {service.name}
+                          {service.bookable === false ? `${service.name} (${t('contact.comingSoon')})` : service.name}
                         </option>
                       ))}
                     </select>
@@ -190,7 +213,7 @@ export default function ContactPage() {
                 </div>
 
                 <div className="field" data-invalid={fieldState('message')}>
-                  <label htmlFor="message">The job</label>
+                  <label htmlFor="message">{t('contact.theJob')}</label>
                   <textarea
                     id="message"
                     name="message"
@@ -201,17 +224,28 @@ export default function ContactPage() {
                     required
                   />
                   <p className="hint" id="message-hint" style={{ marginTop: '6px', fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
-                    Area, dates, and roughly how many hours. Leave out anything sensitive.
+                    {t('contact.theJobHint')}
                   </p>
                   {errors.message && <p className="field__error" id="message-error">{errors.message}</p>}
                 </div>
 
+                <div aria-hidden="true" style={{ position: 'absolute', left: '-9999px', top: 'auto', width: '1px', height: '1px', overflow: 'hidden' }}>
+                  <label>{t('contact.websiteHoneypot')}
+                    <input name="website" type="text" tabIndex={-1} autoComplete="off" value={form.website} onChange={update('website')} />
+                  </label>
+                </div>
+
                 <div className="form__submit">
-                  <button type="submit" className="btn" disabled={status === 'submitting'}>
-                    {status === 'submitting' ? 'Sending…' : 'Send enquiry'}
+                  <button type="submit" className="btn btn--burst" disabled={status === 'submitting'} onClick={handleBurstClick}>
+                    {status === 'submitting' ? t('contact.sending') : t('contact.send')}
+                    <span className="burst" aria-hidden="true">
+                      {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+                        <span key={i} style={{ '--a': `${i * 45}deg` }} />
+                      ))}
+                    </span>
                   </button>
                   <p className="form__note">
-                    We use these details to answer this enquiry.
+                    {t('contact.privacyNote')}
                   </p>
                 </div>
               </form>
@@ -220,26 +254,27 @@ export default function ContactPage() {
 
           <aside className="contact-options" aria-labelledby="contact-options-title">
             <div className="contact-panel">
-              <div className="catalog-heading"><h2 id="contact-options-title">Reach the office</h2></div>
+              <div className="catalog-heading"><h2 id="contact-options-title">{t('contact.reachOffice')}</h2></div>
               <ul className="contact-methods">
                 <li>
                   <span className="catalog-step"><Phone size={18} /></span>
-                  <div><p>Phone</p><a href="tel:+914012345678">+91 40 1234 5678</a></div>
+                  <div><p>{t('contact.phone')}</p><a href="tel:+914012345678">+91 40 1234 5678</a></div>
                 </li>
                 <li>
                   <span className="catalog-step"><Inbox size={18} /></span>
-                  <div><p>Email</p><a href="mailto:hello@onmyassist.in">hello@onmyassist.in</a></div>
+                  <div><p>{t('contact.email')}</p><a href="mailto:hello@onmyassist.in">hello@onmyassist.in</a></div>
                 </li>
                 <li>
                   <span className="catalog-step"><Pin size={18} /></span>
-                  <div><p>Office</p><address>Road No. 12, Banjara Hills<br />Hyderabad 500034</address></div>
+                  <div><p>{t('mkt.office')}</p><address>{t('contact.officeAddress1')}<br />{t('contact.officeAddress2')}</address></div>
                 </li>
               </ul>
             </div>
             <div className="contact-panel contact-panel--booking">
-              <h2>Ready to book?</h2>
-              <p>See what’s included and compare rates before you send a request.</p>
-              <Link to="/services" className="text-link">Browse services <ArrowRight size={16} /></Link>
+              <span className="contact-panel--booking__icon"><Calendar size={20} /></span>
+              <h2>{t('contact.readyToBook')}</h2>
+              <p>{t('contact.readyToBookText')}</p>
+              <Link to="/services" className="btn btn--block contact-panel--booking__cta">{t('contact.browseServices')} <ArrowRight size={16} /></Link>
             </div>
           </aside>
         </div>

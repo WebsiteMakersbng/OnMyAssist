@@ -1,6 +1,8 @@
 node_modules/
 dist/
 coverage/
+client/playwright-report/
+client/test-results/
 
 .env
 .env.*

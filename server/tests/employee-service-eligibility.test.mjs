@@ -244,7 +244,8 @@ function stillPending(promise, ms = 300) {
 }
 
 // Runs the demo setup script against this suite database in a child process,
-// with the same DB_* values the app imported.
+// with the same DB_* values the app imported. DEMO_SEED=true opts the child
+// into demo employees (AUD-001: setup seeds none without it).
 async function runSetup() {
   const { stdout, stderr } = await execFileAsync(
     process.execPath,
@@ -255,7 +256,8 @@ async function runSetup() {
       env: {
         ...process.env,
         DB_HOST: TEST_DB.host, DB_PORT: String(TEST_DB.port), DB_USER: TEST_DB.user,
-        DB_PASSWORD: TEST_DB.password, DB_NAME: TEST_DB.database, NODE_ENV: 'test'
+        DB_PASSWORD: TEST_DB.password, DB_NAME: TEST_DB.database, NODE_ENV: 'test',
+        DEMO_SEED: 'true'
       }
     }
   );
@@ -384,7 +386,7 @@ describe('Employee service eligibility (spec 0012)', () => {
     const blocked = await editEmployee(employeeId, {
       displayName: 'Guarded Person', phone: '', areaId, isActive: true, serviceIds: [hhId]
     }, 409);
-    assert.equal(blocked.error, 'Return the pending offer to the queue before changing this service.');
+    assert.equal(blocked.error, 'Return the pending job offer to the queue before changing this service.');
     assert.deepEqual((await serviceRows(employeeId)).map(({ service_id }) => service_id), [daId]);
 
     await returnToQueue(requestId);
@@ -545,7 +547,7 @@ describe('Employee service eligibility (spec 0012)', () => {
     for (const [offerId, requestId] of [[hhOffer, hhRequest], [nullOffer, nullRequest]]) {
       const beforeRequest = await requestRow(requestId);
       const refused = await request(`/employee/assignments/${offerId}/accept`, 409, { token, method: 'POST' });
-      assert.equal(refused.error, 'This offer is no longer available for your service.');
+      assert.equal(refused.error, 'This job offer is no longer available for your service.');
       assert.deepEqual(await requestRow(requestId), beforeRequest);
       assert.equal((await assignmentRows(requestId))[0].status, 'pending');
     }
@@ -638,7 +640,7 @@ describe('Employee service eligibility (spec 0012)', () => {
       committed = true;
       const refused = await edit;
       assert.equal(refused.status, 409, JSON.stringify(refused.data));
-      assert.equal(refused.data.error, 'Return the pending offer to the queue before changing this service.');
+      assert.equal(refused.data.error, 'Return the pending job offer to the queue before changing this service.');
     } finally {
       if (!committed) await external.rollback().catch(() => {});
       await external.end();
@@ -763,7 +765,7 @@ describe('Employee service eligibility (spec 0012)', () => {
       const refused = await attempt;
       assert.notEqual(refused.status, 500, `accept must not fail with ER_CHECKREAD: ${JSON.stringify(refused.data)}`);
       assert.equal(refused.status, 409, JSON.stringify(refused.data));
-      assert.equal(refused.data.error, 'This offer is no longer available for your service.');
+      assert.equal(refused.data.error, 'This job offer is no longer available for your service.');
     } finally {
       if (!committed) await external.rollback().catch(() => {});
       await external.end();

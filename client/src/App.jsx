@@ -1,41 +1,61 @@
-import { useEffect } from 'react';
+import { t, useLocale } from './i18n.js';
+import { lazy, Suspense, useEffect } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import Header from './components/Header.jsx';
 import Footer from './components/Footer.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
+import LoadingState from './components/LoadingState.jsx';
+import { policyDraftsVisible } from './components/PolicyLinks.jsx';
 import HomePage from './pages/HomePage.jsx';
-import ServicesPage from './pages/ServicesPage.jsx';
-import AboutPage from './pages/AboutPage.jsx';
-import ContactPage from './pages/ContactPage.jsx';
-import BookPage from './pages/BookPage.jsx';
-import NotFoundPage from './pages/NotFoundPage.jsx';
-import LoginPage from './pages/LoginPage.jsx';
-import DashboardPage from './pages/DashboardPage.jsx';
+import { applyRouteMeta } from './seo.js';
+
+// Route splitting: the home page ships in the first chunk; every other
+// page (and, through DashboardPage, all three dashboards plus Leaflet via
+// the booking flow's own dynamic import) loads only when its route is
+// visited. A failed chunk load lands in the boundary below, not a blank
+// page.
+const ServicesPage = lazy(() => import('./pages/ServicesPage.jsx'));
+const AboutPage = lazy(() => import('./pages/AboutPage.jsx'));
+const ContactPage = lazy(() => import('./pages/ContactPage.jsx'));
+const BookPage = lazy(() => import('./pages/BookPage.jsx'));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage.jsx'));
+const LoginPage = lazy(() => import('./pages/LoginPage.jsx'));
+const DashboardPage = lazy(() => import('./pages/DashboardPage.jsx'));
+const PolicyPage = lazy(() => import('./pages/PolicyPage.jsx'));
 
 const titles = {
-  '/': 'OnMyAssist: vetted drivers in Hyderabad',
-  '/services': 'Services: OnMyAssist',
-  '/about': 'About OnMyAssist',
-  '/contact': 'Contact OnMyAssist',
-  '/book': 'Book a service: OnMyAssist',
-  '/login': 'Sign in: OnMyAssist',
-  '/dashboard/customer': 'Customer dashboard: OnMyAssist',
-  '/dashboard/customer/current': 'Current bookings: OnMyAssist',
-  '/dashboard/customer/history': 'Booking history: OnMyAssist',
-  '/dashboard/customer/contacts': 'Saved trip contacts: OnMyAssist',
-  '/dashboard/employee': 'Driver dashboard: OnMyAssist',
-  '/dashboard/employee/offers': 'New offers: OnMyAssist',
-  '/dashboard/employee/current': 'Current jobs: OnMyAssist',
-  '/dashboard/employee/availability': 'Availability: OnMyAssist',
-  '/dashboard/employee/history': 'Job history: OnMyAssist',
-  '/dashboard/admin': 'Admin dashboard: OnMyAssist',
-  '/dashboard/admin/requests': 'Requests: OnMyAssist admin',
-  '/dashboard/admin/employees': 'Employees: OnMyAssist admin',
-  '/dashboard/admin/payouts': 'Payouts: OnMyAssist admin',
-  '/dashboard/admin/areas': 'Areas: OnMyAssist admin',
-  '/dashboard/admin/services': 'Services: OnMyAssist admin'
+  get '/'() { return t('title.home'); },
+  get '/services'() { return t('title.services'); },
+  get '/about'() { return t('title.about'); },
+  get '/contact'() { return t('title.contact'); },
+  get '/book'() { return t('title.book'); },
+  get '/login'() { return t('title.signIn'); },
+  '/privacy': 'Privacy policy draft | OnMyAssist',
+  '/terms': 'Terms of service draft | OnMyAssist',
+  '/cancellation-refunds': 'Cancellation and refunds draft | OnMyAssist',
+  get '/dashboard/customer'() { return t('title.customerDashboard'); },
+  get '/dashboard/customer/current'() { return t('title.currentBookings'); },
+  get '/dashboard/customer/history'() { return t('title.bookingHistory'); },
+  get '/dashboard/customer/contacts'() { return t('title.savedContacts'); },
+  get '/dashboard/customer/profile'() { return t('title.yourProfile'); },
+  get '/dashboard/employee'() { return t('title.driverDashboard'); },
+  get '/dashboard/employee/offers'() { return t('title.newJobOffers'); },
+  get '/dashboard/employee/open'() { return t('title.openJobs'); },
+  get '/dashboard/employee/current'() { return t('title.currentJobs'); },
+  get '/dashboard/employee/availability'() { return t('title.availability'); },
+  get '/dashboard/employee/history'() { return t('title.jobHistory'); },
+  get '/dashboard/employee/profile'() { return t('title.yourProfile'); },
+  get '/dashboard/admin'() { return t('title.adminDashboard'); },
+  get '/dashboard/admin/requests'() { return t('title.adminRequests'); },
+  get '/dashboard/admin/employees'() { return t('title.adminDrivers'); },
+  get '/dashboard/admin/payouts'() { return t('title.adminPayouts'); },
+  get '/dashboard/admin/areas'() { return t('title.adminAreas'); },
+  get '/dashboard/admin/services'() { return t('title.adminServices'); },
+  get '/dashboard/admin/profile'() { return t('title.adminProfile'); },
 };
 
 function ScrollAndTitle() {
+  const locale = useLocale();
   const { pathname, hash } = useLocation();
 
   useEffect(() => {
@@ -51,35 +71,48 @@ function ScrollAndTitle() {
   }, [pathname, hash]);
 
   useEffect(() => {
-    document.title = titles[pathname] || 'OnMyAssist';
+    document.title = titles[pathname] || t('title.brand');
+    applyRouteMeta(pathname);
     if (!window.location.hash) document.getElementById('dashboard-heading')?.focus({ preventScroll: true });
-  }, [pathname]);
+  }, [pathname, locale]);
 
   return null;
 }
 
 export default function App() {
+  useLocale();
   const { pathname } = useLocation();
   const isDashboard = /^\/dashboard\/(?:admin|customer|driver|employee)(?:\/|$)/i.test(pathname);
 
   return (
     <>
       <a className="skip-link" href="#main">
-        Skip to content
+        {t('mkt.skipToContent')}
       </a>
       <ScrollAndTitle />
       {!isDashboard && <Header />}
-      <main id="main" tabIndex={-1}>
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/services" element={<ServicesPage />} />
-          <Route path="/about" element={<AboutPage />} />
-          <Route path="/contact" element={<ContactPage />} />
-          <Route path="/book" element={<BookPage />} />
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/dashboard/:role/:section?" element={<DashboardPage />} />
-          <Route path="*" element={<NotFoundPage />} />
-        </Routes>
+      <main id="main" tabIndex={-1} className={isDashboard ? undefined : 'public-main'}>
+        <ErrorBoundary resetKey={pathname}>
+          <Suspense fallback={<LoadingState label={t('common.loadingEllipsis')} />}>
+            <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/services" element={<ServicesPage />} />
+              <Route path="/about" element={<AboutPage />} />
+              <Route path="/contact" element={<ContactPage />} />
+              <Route path="/book" element={<BookPage />} />
+              <Route path="/login" element={<LoginPage />} />
+              {policyDraftsVisible && (
+                <>
+                  <Route path="/privacy" element={<PolicyPage policy="privacy" />} />
+                  <Route path="/terms" element={<PolicyPage policy="terms" />} />
+                  <Route path="/cancellation-refunds" element={<PolicyPage policy="refunds" />} />
+                </>
+              )}
+              <Route path="/dashboard/:role/:section?" element={<DashboardPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </Suspense>
+        </ErrorBoundary>
       </main>
       {!isDashboard && <Footer />}
     </>

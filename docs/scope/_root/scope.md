@@ -19,6 +19,7 @@ Customers can plan a driver trip from `/book?service=driver-assist&step=where`. 
 | 12 | Booking sign in and saved trip contacts | Next booking release | in-progress |
 | 13 | Booking popup sign up | Next booking release | in-progress |
 | 14 | Remove Discard draft option | Next booking release | in-progress |
+| 18 | Driver Assist booking step order | Next booking release | in-progress |
 | 15 | Customer dashboard redesign | Customer dashboard | in-progress |
 | 16 | Employee dashboard redesign | Employee dashboard | in-progress |
 | 17 | Employee service eligibility | Employee dashboard | done |
@@ -145,7 +146,7 @@ Code in `client/src/pages/BookPage.jsx`, `client/src/components/booking/RiderFie
 
 Add a **Sign up** option inside the booking popup for new customers. Returning customers use **Sign in** with their existing credentials.
 
-**Done when** **Sign up** opens a form in the same popup that requires full name, an Indian mobile number, and password, with email optional. Customers enter their mobile number directly without choosing or entering a country code. After signing up, the customer is signed in and can continue booking. Returning customers sign in with their password and mobile number or email, or with their existing username.
+**Done when** **Sign up** opens a form in the same popup that requires full name, an Indian mobile number, and password, with email optional. Customers enter their mobile number directly without choosing or entering a country code. On both the sign up page and in the booking popup, customers can create an account without requesting or entering a mobile verification code. Registration accepts the mobile number without a verification token. After signing up, the customer is signed in and can continue booking. Returning customers sign in with their password and mobile number or email, or with their existing username.
 
 - [x] Build it: `/develop Booking popup sign up`
   - [x] Add the nullable unique mobile and email sign in columns and generate collision free customer usernames (`AC-5`, `AC-6`).
@@ -153,6 +154,7 @@ Add a **Sign up** option inside the booking popup for new customers. Returning c
   - [x] Add the **Sign up** mode in the booking popup and the shared identifier field on both customer forms (`AC-1`, `AC-2`, `AC-3`, `AC-4`).
   - [x] Verify account isolation, empty contact lists, and no create action under a switched account (`AC-6`, `AC-7`).
 - [x] Update the sign up mobile field for India only: `/develop Booking popup sign up`
+- [x] Remove mobile verification from customer sign up with `/develop Booking popup sign up`
 
 Code in `client/src/components/LoginDialog.jsx`, `client/src/pages/LoginPage.jsx`, `server/src/routes/auth.js`, and `shared/account.mjs`.
 
@@ -171,6 +173,22 @@ Take the **Discard draft** choice off the booking page and remove the code that 
   - Durable coverage in `server/tests/planner-draft.test.mjs` (`npm test --workspace server`, needs an isolated MySQL via `OMA_TEST_DB_*`, defaults to `127.0.0.1:3399`): four feature 14 tests pin the shared draft helpers that stayed after the choice was removed, namely a saved draft reading back unchanged, clearing leaving nothing to restore, empty or corrupt storage reading as an empty draft, and blocked storage being tolerated. The full suite passes with 97 tests. The React page branch (no Discard draft choice on any step) stays covered by the runtime verification above because the suite tests pure modules only.
 
 Code in `client/src/pages/BookPage.jsx`.
+
+### 18. Driver Assist booking step order · in-progress
+
+Advance as soon as the customer selects a service card. Give vehicle choices and location their own steps.
+
+**Done when** selecting the Driver Assist card on `/book?service=driver-assist&step=service` opens **Plan your trip** immediately. Step 2 shows the configured car type and transmission type choices. Step 3 is **Location**, where you choose the trip locations. Going back or refreshing keeps your selections, and you can still complete the booking through review.
+
+- [x] Design it (spec). [0013](../../specs/_root/0013-driver-assist-booking-step-order.md)
+- [x] Build it with `/develop Driver Assist booking step order`
+  - [x] Complete the legacy journey with immediate card navigation, a vehicle plan, and a separate Location step (`AC-1`, `AC-2`, `AC-3`, `AC-4`, `AC-5`).
+  - [x] Complete the structured journeys with the current trip controls and validation on their owning pages (`AC-2`, `AC-3`, `AC-4`, `AC-5`).
+  - [x] Verify recovery across older drafts, settings changes, sign in, and checkout in both modes (`AC-1`, `AC-4`, `AC-5`, `AC-6`).
+- [ ] Verify it with `/check verify Driver Assist booking step order`
+- [ ] Test it with `/test Driver Assist booking step order`
+
+Code in `client/src/pages/BookPage.jsx`, `client/src/components/booking/steps.js`, `client/src/components/booking/ServicePicker.jsx`, `client/src/components/booking/VehicleFields.jsx`, `client/src/components/booking/RiderFields.jsx`, `client/src/i18n.js`, and `client/src/styles.css`.
 
 ## Customer dashboard
 

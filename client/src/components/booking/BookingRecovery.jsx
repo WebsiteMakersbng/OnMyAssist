@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthContext.jsx';
@@ -5,6 +6,7 @@ import LoginDialog from '../LoginDialog.jsx';
 import { submitSavedBooking } from './checkoutDraft.js';
 
 export default function BookingRecovery({ pending, onBooked, onRejected }) {
+  useLocale();
   const { user, token, signOut } = useAuth();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -16,7 +18,7 @@ export default function BookingRecovery({ pending, onBooked, onRejected }) {
     if (running.current) return;
     if (activeUser?.role !== 'customer' || activeUser.id !== pending.ownerId) {
       setAskLogin(false);
-      setMessage('Sign in with the customer account that submitted this booking.');
+      setMessage(t('booking.confirmSubmissionText'));
       return;
     }
     running.current = true;
@@ -32,7 +34,7 @@ export default function BookingRecovery({ pending, onBooked, onRejected }) {
         signOut();
         setAskLogin(true);
         setMessage(failure.code === 'booking_account_changed'
-          ? 'Sign in with the customer account that submitted this booking.' : '');
+          ? t('booking.confirmSubmissionText') : '');
       } else setMessage(failure.message);
     } finally {
       running.current = false;
@@ -46,14 +48,14 @@ export default function BookingRecovery({ pending, onBooked, onRejected }) {
 
   return (
     <section className="book__panel" aria-busy={busy}>
-      <h2 className="book__heading">Confirm your booking submission</h2>
-      <p role="status">{busy ? 'Checking your saved submission…' : 'Your trip and payment choice are saved in this tab.'}</p>
+      <h2 className="book__heading">{t('booking.confirmSubmissionTitle')}</h2>
+      <p role="status">{busy ? t('booking.checkingSavedSubmission') : t('booking.savedInTab')}</p>
       {message && <p className="alert" role="alert">{message}</p>}
       {!busy && <button type="button" className="btn" onClick={() => ownAccount ? resume() : setAskLogin(true)}>
-        {ownAccount ? 'Check submission' : 'Sign in to check submission'}
+        {ownAccount ? t('booking.checkSubmission') : t('booking.signInToCheck')}
       </button>}
-      {ownAccount && <p className="book__note"><Link className="text-link" to="/dashboard/customer">My bookings</Link></p>}
-      {askLogin && <LoginDialog serviceName="Driver Assist" onSignedIn={resume} onClose={() => setAskLogin(false)} />}
+      {ownAccount && <p className="book__note"><Link className="text-link" to="/dashboard/customer">{t('booking.myBookings')}</Link></p>}
+      {askLogin && <LoginDialog serviceName={t('common.driverAssist')} onSignedIn={resume} onClose={() => setAskLogin(false)} />}
     </section>
   );
 }

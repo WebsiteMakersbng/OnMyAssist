@@ -8,8 +8,16 @@ for (const key of required) {
   }
 }
 
+if (process.env.NODE_ENV === 'production' && !process.env.DB_PASSWORD) {
+  throw new Error('Missing required environment variable: DB_PASSWORD (required when NODE_ENV=production)');
+}
+
 export const config = {
   env: process.env.NODE_ENV || 'development',
+  // Customer registration never requires a verifiedMobileToken (scope 13),
+  // whatever this flag says. It is only reported back by the phone OTP
+  // request/verify endpoints, which still work either way (AUD-031).
+  otpEnabled: process.env.OTP_ENABLED === 'true',
   port: Number(process.env.PORT || 4000),
   trustedProxies: (process.env.TRUSTED_PROXY_IPS || '').split(',').map((entry) => entry.trim()).filter(Boolean),
   corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:5180')

@@ -1,9 +1,11 @@
+import { t, useLocale } from '../../i18n.js';
 import { Check } from '../Icons.jsx';
 
 // Progress through the booking. Any page already reached can be opened directly.
 export default function StepBar({ steps, current, reached, onSelect }) {
+  useLocale();
   return (
-    <nav aria-label="Booking progress">
+    <nav aria-label={t('booking.progressLabel')}>
       <ol className="stepbar">
         {steps.map((step, index) => {
           const done = index < reached && index !== current;

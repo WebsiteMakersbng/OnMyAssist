@@ -1,3 +1,4 @@
+import {t, useLocale, localeBcp47 } from '../../i18n.js';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Close, Search, Sliders } from '../../components/Icons.jsx';
 import { OfferCard } from './JobCards.jsx';
@@ -12,10 +13,11 @@ import {
 } from './employeeUtils.js';
 
 function timeOf(value) {
-  return new Date(value).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return new Date(value).toLocaleTimeString(localeBcp47(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 export default function OffersPanel({ data, initialError, onRetry, jobs, lastChecked }) {
+  useLocale();
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -23,7 +25,7 @@ export default function OffersPanel({ data, initialError, onRetry, jobs, lastChe
   const filters = parseOffersFilters(params);
   const { pending, visible } = filterOffers(data?.pending, filters);
   const finishedInMonth = filters.month ? countAssignmentsInMonth(data, filters.month, ['history']) : 0;
-  const currentInMonth = filters.month ? countAssignmentsInMonth(data, filters.month, ['active']) : 0;
+  const currentInMonth = filters.month ? countAssignmentsInMonth(data, filters.month, [t('charts.activeLower')]) : 0;
 
   function applyParams(next) {
     const search = next.toString();
@@ -49,15 +51,15 @@ export default function OffersPanel({ data, initialError, onRetry, jobs, lastChe
     <section className="dash-section customer-subpage employee-panel employee-subpage" aria-busy={!data && !initialError}>
       <div className="admin-panel__head">
         <div>
-          <h2>Assignments waiting for your answer</h2>
-          <p>New offers dispatch assigned to you</p>
+          <h2>{t('offers.title')}</h2>
+          <p>{t('offers.subtitle')}</p>
         </div>
         <span className="jobcheck muted">
-          {lastChecked ? `Last checked ${timeOf(lastChecked)}` : 'Checking…'}
+          {lastChecked ? `${t('offers.lastChecked')} ${timeOf(lastChecked)}` : t('booking.checking')}
         </span>
         {filters.hasActiveFilters && (
           <button type="button" className="btn btn--ghost btn--small" onClick={resetFilters}>
-            Reset filters
+            {t('common.resetFilters')}
           </button>
         )}
       </div>
@@ -65,31 +67,31 @@ export default function OffersPanel({ data, initialError, onRetry, jobs, lastChe
       {!data && initialError && (
         <div className="dashboard-feedback">
           <p className="alert" role="alert">{initialError}</p>
-          <button type="button" className="btn btn--ghost btn--small" onClick={onRetry}>Try again</button>
+          <button type="button" className="btn btn--ghost btn--small" onClick={onRetry}>{t('common.tryAgain')}</button>
         </div>
       )}
 
       {!data && !initialError && (
-        <p className="loading-note" role="status">Loading your job offers…</p>
+        <p className="loading-note" role="status">{t('offers.loading')}</p>
       )}
 
       {data && (
         <>
           <div className="dispatch-tools customer-toolbar">
             <label>
-              Search new offers
+              {t('offers.searchLabel')}
               <span className="customer-search-wrap">
                 <Search size={16} />
                 <input
                   type="search"
                   value={filters.qRaw}
-                  placeholder="Reference, area, customer, or address"
+                  placeholder={t('jobHistory.searchPlaceholder')}
                   onChange={(event) => changeParam('q', event.target.value.trim() ? event.target.value : '')}
                 />
               </span>
             </label>
             <label>
-              Payment status
+              {t('currentBookings.paymentStatus')}
               <select
                 value={filters.payment}
                 onChange={(event) => changeParam('payment', event.target.value)}
@@ -104,14 +106,14 @@ export default function OffersPanel({ data, initialError, onRetry, jobs, lastChe
           {filters.month && (
             <div className="customer-month-pill" role="status">
               <Sliders size={15} />
-              <span>Month: <strong>{formatMonthOptionLabel(filters.month)}</strong></span>
+              <span>{t('common.monthColon')} <strong>{formatMonthOptionLabel(filters.month)}</strong></span>
               <button
                 type="button"
                 className="chip"
                 onClick={() => changeParam('month', '')}
-                aria-label={`Clear ${formatMonthOptionLabel(filters.month)} month filter`}
+                aria-label={`${t('currentBookings.clearWord')} ${formatMonthOptionLabel(filters.month)} ${t('currentBookings.monthFilterTail')}`}
               >
-                <Close size={14} /> Clear month
+                <Close size={14} /> {t('common.clearMonth')}
               </button>
               {currentInMonth > 0 && (
                 <Link to={`/dashboard/employee/current?month=${filters.month}`} className="admin-panel__link">
@@ -128,16 +130,16 @@ export default function OffersPanel({ data, initialError, onRetry, jobs, lastChe
 
           {pending.length === 0 ? (
             <div className="customer-empty-card">
-              <p className="dashboard-empty">New offers will appear here when dispatch assigns you a job.</p>
+              <p className="dashboard-empty">{t('offers.emptyText')}</p>
               <Link to="/dashboard/employee/availability" className="btn btn--small">
-                Manage availability <ArrowRight size={15} />
+                {t('employeeShell.manageAvailability')} <ArrowRight size={15} />
               </Link>
             </div>
           ) : visible.length === 0 ? (
             <div className="customer-empty-card">
-              <p className="dashboard-empty">No new offers match these filters.</p>
+              <p className="dashboard-empty">{t('offers.noMatch')}</p>
               <button type="button" className="btn btn--ghost btn--small" onClick={resetFilters}>
-                Reset filters
+                {t('common.resetFilters')}
               </button>
             </div>
           ) : (
@@ -146,7 +148,7 @@ export default function OffersPanel({ data, initialError, onRetry, jobs, lastChe
                 <OfferCard
                   key={item.id}
                   item={item}
-                  busy={jobs.busy}
+                  busy={jobs.busyId === item.id}
                   failure={jobs.actionError?.id === item.id ? jobs.actionError.message : ''}
                   onAccept={(job) => jobs.act(job, 'accept')}
                   onDecline={(job, note) => jobs.act(job, 'decline', { note })}

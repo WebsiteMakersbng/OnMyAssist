@@ -17,23 +17,28 @@ import {
   reconcileCustomerHash
 } from './customer/customerUtils.js';
 import { startCheckout } from './razorpayCheckout.js';
+import ProfilePanel from './ProfilePanel.jsx';
+import Toasts, { useToasts } from '../components/Toasts.jsx';
+import { t, useLocale } from '../i18n.js';
 
 function isAuthError(error) {
   return error?.status === 401 || (error?.status === 403 && error?.code === 'booking_account_changed');
 }
 
 export default function CustomerDashboard({ token, section = '', user, onSignOut }) {
+  useLocale();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { signOut, refreshAccount } = useAuth();
 
-  const ownerKey = token && user?.id != null ? `${token}:${user.id}` : null;
+  const ownerKey = user?.id != null ? `u:${user.id}` : null;
   const submitted = location.state?.ownerId === user.id ? location.state.submitted : null;
 
   const [requestState, setRequestState] = useState({
     ownerKey: null,
     requests: null,
+    nextCursor: null,
     initialError: '',
     staleError: ''
   });
@@ -48,17 +53,23 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
     dismissed: false
   });
   const [reloadTick, setReloadTick] = useState(0);
+  const { toasts, push: pushToast, dismiss: dismissToast } = useToasts();
+  useLocale();
 
   const activeOwnerRef = useRef(ownerKey);
   activeOwnerRef.current = ownerKey;
   const inFlight = useRef(null);
   const loadRevision = useRef(0);
+  const nextCursorRef = useRef(null);
+  const loadedIdsRef = useRef(new Set());
+  const loadingMoreRef = useRef(false);
+  const [loadingMoreRequests, setLoadingMoreRequests] = useState(false);
   const consumedCheckout = useRef(null);
   const reconciledHashRef = useRef(null);
 
   const handleAuthError = useCallback((failure) => {
     if (failure?.status === 401) {
-      signOut();
+      signOut({ expired: true });
       return;
     }
     if (failure?.status === 403 && failure?.code === 'booking_account_changed') {
@@ -79,18 +90,31 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
   }, [meta.documentTitle]);
 
   const fetchRequests = useCallback((expectedOwner, expectedToken, { force = false } = {}) => {
-    if (!expectedOwner || !expectedToken) return Promise.resolve();
+    if (!expectedOwner) return Promise.resolve();
     if (!force && inFlight.current != null) return Promise.resolve();
     const revision = loadRevision.current;
-    return api('/customer/requests', { token: expectedToken })
+    return api('/customer/requests?limit=100', { token: expectedToken })
       .then((data) => {
         if (activeOwnerRef.current !== expectedOwner || revision !== loadRevision.current) return;
         if (!force && inFlight.current != null) return;
-        setRequestState({
-          ownerKey: expectedOwner,
-          requests: data.requests ?? [],
-          initialError: '',
-          staleError: ''
+        const incoming = data.requests ?? [];
+        setRequestState((current) => {
+          const previous = current.ownerKey === expectedOwner ? current.requests : null;
+          const incomingIds = new Set(incoming.map((request) => request.id));
+          const extras = (previous || []).filter(
+            (request) => loadedIdsRef.current.has(request.id) && !incomingIds.has(request.id)
+          );
+          if (!extras.length) {
+            loadedIdsRef.current = new Set();
+            nextCursorRef.current = data.nextCursor ?? null;
+          }
+          return {
+            ownerKey: expectedOwner,
+            requests: extras.length ? [...incoming, ...extras] : incoming,
+            nextCursor: nextCursorRef.current,
+            initialError: '',
+            staleError: ''
+          };
         });
       })
       .catch((loadError) => {
@@ -103,13 +127,13 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
           if (current.ownerKey === expectedOwner && current.requests !== null) {
             return {
               ...current,
-              staleError: loadError.message || 'Could not refresh your bookings.'
+              staleError: loadError.message || t('customerShell.refreshFailed')
             };
           }
           return {
             ownerKey: expectedOwner,
             requests: null,
-            initialError: loadError.message || 'Could not load your bookings.',
+            initialError: loadError.message || t('customerShell.loadFailed'),
             staleError: ''
           };
         });
@@ -120,20 +144,61 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
     loadRevision.current += 1;
     inFlight.current = null;
     reconciledHashRef.current = null;
+    nextCursorRef.current = null;
+    loadedIdsRef.current = new Set();
     setMissingState({ ownerKey, id: null, dismissed: false });
-    if (!ownerKey || !token) return undefined;
+    if (!ownerKey) return undefined;
     fetchRequests(ownerKey, token, { force: true });
+    // Pause polling while the tab is hidden (AUD-050); refresh on return.
     const timer = window.setInterval(() => {
-      fetchRequests(ownerKey, token);
+      if (!document.hidden) fetchRequests(ownerKey, token);
     }, 15000);
+    const onVisibility = () => {
+      if (!document.hidden) fetchRequests(ownerKey, token);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       loadRevision.current += 1;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [ownerKey, token, reloadTick, fetchRequests]);
 
+  const loadMoreRequests = useCallback(async () => {
+    if (!ownerKey || !nextCursorRef.current || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMoreRequests(true);
+    const expectedOwner = ownerKey;
+    try {
+      const data = await api(`/customer/requests?limit=100&cursor=${encodeURIComponent(nextCursorRef.current)}`, { token });
+      if (activeOwnerRef.current !== expectedOwner) return;
+      const incoming = data.requests ?? [];
+      for (const request of incoming) loadedIdsRef.current.add(request.id);
+      nextCursorRef.current = data.nextCursor ?? null;
+      setRequestState((current) => {
+        if (current.ownerKey !== expectedOwner || !current.requests) return current;
+        const known = new Set(current.requests.map((request) => request.id));
+        return {
+          ...current,
+          requests: [...current.requests, ...incoming.filter((request) => !known.has(request.id))],
+          nextCursor: nextCursorRef.current,
+          staleError: ''
+        };
+      });
+    } catch (loadError) {
+      if (activeOwnerRef.current === expectedOwner && !isAuthError(loadError)) {
+        setRequestState((current) => (current.ownerKey === expectedOwner
+          ? { ...current, staleError: loadError.message || t('customerShell.loadMoreFailed') }
+          : current));
+      }
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreRequests(false);
+    }
+  }, [ownerKey, token]);
+
   async function act(id, open) {
-    if (inFlight.current || !ownerKey || !token) return;
+    if (inFlight.current || !ownerKey) return;
     inFlight.current = id;
     const ownerAtStart = ownerKey;
     const tokenAtStart = token;
@@ -196,7 +261,16 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
         token: tokenAtStart,
         body: JSON.stringify(finish?.confirmation ?? {})
       });
-      show(state, finish?.failed ? 'Razorpay reported a failed attempt.' : '');
+      show(state, finish?.failed ? t('customerShell.razorpayFailed') : '');
+      // AUD-069: confirm the refresh; checkout failures stay inline.
+      if (active() && !finish?.failed) {
+        pushToast({
+          id: `payment-refresh-${id}`,
+          message: open ? t('customerShell.paymentConfirmed') : t('customerShell.paymentStatusRefreshed'),
+          to: `/dashboard/customer/current#booking-${id}`,
+          linkLabel: t('customerShell.viewBooking')
+        });
+      }
     } catch (failure) {
       if (!active()) return;
       if (isAuthError(failure)) {
@@ -224,6 +298,7 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
   const requestsLoading = requests === null && !requestsInitialError;
   const paymentResults = paymentState.ownerKey === ownerKey ? paymentState.results : {};
   const busyPayment = paymentState.ownerKey === ownerKey ? paymentState.busyId : null;
+  const requestsNextCursor = requestState.ownerKey === ownerKey ? requestState.nextCursor : null;
   const missingBookingId = missingState.ownerKey === ownerKey && !missingState.dismissed
     ? missingState.id
     : null;
@@ -305,19 +380,22 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
   const navigation = (
     <>
       <NavLink to="/dashboard/customer" end>
-        <Calendar size={18} /> Overview
+        <Calendar size={18} /> {t('nav.overview')}
       </NavLink>
       <NavLink to="/dashboard/customer/current">
-        <Inbox size={18} /> Current bookings
+        <Inbox size={18} /> {t('nav.currentBookings')}
         {activeCount > 0 && (
-          <span className="admin-nav__count" aria-label={`${activeCount} active`}>{activeCount}</span>
+          <span className="admin-nav__count" aria-label={`${activeCount} ${t('customerShell.activeWord')}`}>{activeCount}</span>
         )}
       </NavLink>
       <NavLink to="/dashboard/customer/history">
-        <Check size={18} /> Booking history
+        <Check size={18} /> {t('nav.bookingHistory')}
       </NavLink>
       <NavLink to="/dashboard/customer/contacts">
-        <Users size={18} /> Saved trip contacts
+        <Users size={18} /> {t('nav.savedContacts')}
+      </NavLink>
+      <NavLink to="/dashboard/customer/profile">
+        <Users size={18} /> {t('nav.profile')}
       </NavLink>
     </>
   );
@@ -327,8 +405,8 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
   return (
     <DashboardLayout
       user={user}
-      workspace="Bookings"
-      roleLabel="Customer"
+      workspace={t('workspace.bookings')}
+      roleLabel={t('role.customer')}
       variant="customer"
       greeting={greeting}
       title={meta.title}
@@ -337,11 +415,11 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
         <>
           {section && (
             <Link to="/dashboard/customer" className="btn btn--ghost btn--small customer-back-pill">
-              Overview
+              {t('nav.overview')}
             </Link>
           )}
           <Link to="/book" className="btn dashboard-primary customer-cta-pill">
-            Book a service <ArrowRight size={17} />
+            {t('customerShell.bookAService')} <ArrowRight size={17} />
           </Link>
         </>
       }
@@ -351,15 +429,15 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
       {missingBookingId != null && (
         <div className="dashboard-feedback customer-missing-notice" role="status">
           <p className="alert">
-            Booking #{missingBookingId} could not be found on your account.
+            {t('customerShell.bookingWord')} #{missingBookingId} {t('employeeShell.notFoundTail')}
           </p>
           <button
             type="button"
             className="btn btn--ghost btn--small"
             onClick={() => setMissingState({ ownerKey, id: missingBookingId, dismissed: true })}
-            aria-label="Dismiss missing booking notice"
+            aria-label={t('customerShell.dismissMissingBooking')}
           >
-            <Close size={14} /> Dismiss
+            <Close size={14} /> {t('common.dismiss')}
           </button>
         </div>
       )}
@@ -370,7 +448,7 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
             {requestsStaleError} Showing your last loaded bookings.
           </p>
           <button type="button" className="btn btn--ghost btn--small" onClick={retryRequests}>
-            Try again
+            {t('common.tryAgain')}
           </button>
         </div>
       )}
@@ -396,6 +474,7 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
           initialError={requestsInitialError}
           onRetry={retryRequests}
           payment={payment}
+          token={token}
         />
       )}
 
@@ -405,12 +484,21 @@ export default function CustomerDashboard({ token, section = '', user, onSignOut
           initialError={requestsInitialError}
           onRetry={retryRequests}
           payment={payment}
+          token={token}
+          hasMoreRequests={Boolean(requestsNextCursor)}
+          loadingMoreRequests={loadingMoreRequests}
+          onLoadMoreRequests={loadMoreRequests}
         />
       )}
 
       {section === 'contacts' && (
         <ContactsPanel contactsState={contactsState} />
       )}
+
+      {section === 'profile' && (
+        <ProfilePanel user={user} />
+      )}
+      <Toasts toasts={toasts} onDismiss={dismissToast} />
     </DashboardLayout>
   );
 }

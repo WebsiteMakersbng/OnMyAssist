@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n.js';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Close, Search, Sliders } from '../../components/Icons.jsx';
 import { ActiveJobCard } from './JobCards.jsx';
@@ -7,6 +8,7 @@ import {
   CURRENT_JOB_PARAM_KEYS,
   filterCurrentJobs,
   formatMonthOptionLabel,
+  groupCurrentJobs,
   OUTCOME_LABELS,
   parseCurrentJobFilters,
   PAYMENT_FILTER_OPTIONS
@@ -15,6 +17,7 @@ import {
 const CHIP_STATUSES = ['accepted', 'in_progress'];
 
 export default function CurrentJobsPanel({ data, initialError, onRetry, jobs }) {
+  useLocale();
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -48,12 +51,12 @@ export default function CurrentJobsPanel({ data, initialError, onRetry, jobs }) 
     <section className="dash-section customer-subpage employee-panel employee-subpage employee-subpage--current" aria-busy={!data && !initialError}>
       <div className="admin-panel__head">
         <div>
-          <h2>Accepted assignments and jobs in progress</h2>
-          <p>Start a job when you begin, and mark it completed when done</p>
+          <h2>{t('currentJobs.subtitle')}</h2>
+          <p>{t('currentJobs.hint')}</p>
         </div>
         {filters.hasActiveFilters && (
           <button type="button" className="btn btn--ghost btn--small" onClick={resetFilters}>
-            Reset filters
+            {t('common.resetFilters')}
           </button>
         )}
       </div>
@@ -61,31 +64,31 @@ export default function CurrentJobsPanel({ data, initialError, onRetry, jobs }) 
       {!data && initialError && (
         <div className="dashboard-feedback">
           <p className="alert" role="alert">{initialError}</p>
-          <button type="button" className="btn btn--ghost btn--small" onClick={onRetry}>Try again</button>
+          <button type="button" className="btn btn--ghost btn--small" onClick={onRetry}>{t('common.tryAgain')}</button>
         </div>
       )}
 
       {!data && !initialError && (
-        <p className="loading-note" role="status">Loading your current jobs…</p>
+        <p className="loading-note" role="status">{t('currentJobs.loading')}</p>
       )}
 
       {data && (
         <>
           <div className="dispatch-tools customer-toolbar">
             <label>
-              Search current jobs
+              {t('currentJobs.searchLabel')}
               <span className="customer-search-wrap">
                 <Search size={16} />
                 <input
                   type="search"
                   value={filters.qRaw}
-                  placeholder="Reference, area, customer, or rider"
+                  placeholder={t('currentJobs.searchPlaceholder')}
                   onChange={(event) => changeParam('q', event.target.value.trim() ? event.target.value : '')}
                 />
               </span>
             </label>
             <label>
-              Payment status
+              {t('currentBookings.paymentStatus')}
               <select
                 value={filters.payment}
                 onChange={(event) => changeParam('payment', event.target.value)}
@@ -100,18 +103,18 @@ export default function CurrentJobsPanel({ data, initialError, onRetry, jobs }) 
           {filters.month && (
             <div className="customer-month-pill" role="status">
               <Sliders size={15} />
-              <span>Month: <strong>{formatMonthOptionLabel(filters.month)}</strong></span>
+              <span>{t('common.monthColon')} <strong>{formatMonthOptionLabel(filters.month)}</strong></span>
               <button
                 type="button"
                 className="chip"
                 onClick={() => changeParam('month', '')}
-                aria-label={`Clear ${formatMonthOptionLabel(filters.month)} month filter`}
+                aria-label={`${t('currentBookings.clearWord')} ${formatMonthOptionLabel(filters.month)} ${t('currentBookings.monthFilterTail')}`}
               >
-                <Close size={14} /> Clear month
+                <Close size={14} /> {t('common.clearMonth')}
               </button>
               {offersInMonth > 0 && (
                 <Link to={`/dashboard/employee/offers?month=${filters.month}`} className="admin-panel__link">
-                  View {offersInMonth} new {offersInMonth === 1 ? 'offer' : 'offers'} <ArrowRight size={14} />
+                  View {offersInMonth} new job {offersInMonth === 1 ? 'offer' : 'offers'} <ArrowRight size={14} />
                 </Link>
               )}
               {finishedInMonth > 0 && (
@@ -122,10 +125,10 @@ export default function CurrentJobsPanel({ data, initialError, onRetry, jobs }) 
             </div>
           )}
 
-          <div className="filter-chips customer-chips" role="group" aria-label="Filter current jobs by status">
+          <div className="filter-chips customer-chips" role="group" aria-label={t('currentJobs.statusFilterLabel')}>
             {['all', ...CHIP_STATUSES].map((status) => {
               const activeChip = (filters.status || 'all') === status;
-              const label = status === 'all' ? 'All' : OUTCOME_LABELS[status];
+              const label = status === 'all' ? t('common.all') : OUTCOME_LABELS[status];
               return (
                 <button
                   key={status}
@@ -144,31 +147,55 @@ export default function CurrentJobsPanel({ data, initialError, onRetry, jobs }) 
 
           {active.length === 0 ? (
             <div className="customer-empty-card">
-              <p className="dashboard-empty">Accept an offer to see it here.</p>
+              <p className="dashboard-empty">{t('currentJobs.emptyText')}</p>
               <Link to="/dashboard/employee/offers" className="btn btn--small">
-                Review new offers <ArrowRight size={15} />
+                {t('currentJobs.reviewOffers')} <ArrowRight size={15} />
               </Link>
             </div>
           ) : visible.length === 0 ? (
             <div className="customer-empty-card">
-              <p className="dashboard-empty">No current jobs match these filters.</p>
+              <p className="dashboard-empty">{t('currentJobs.noMatch')}</p>
               <button type="button" className="btn btn--ghost btn--small" onClick={resetFilters}>
-                Reset filters
+                {t('common.resetFilters')}
               </button>
             </div>
           ) : (
-            <ul className="request-list">
-              {visible.map((item) => (
-                <ActiveJobCard
-                  key={item.id}
-                  item={item}
-                  busy={jobs.busy}
-                  failure={jobs.actionError?.id === item.id ? jobs.actionError.message : ''}
-                  onStart={(job) => jobs.act(job, 'start')}
-                  onComplete={(job) => jobs.act(job, 'complete')}
-                />
-              ))}
-            </ul>
+            <>
+              {(() => {
+                const groups = groupCurrentJobs(visible);
+                const card = (item) => (
+                  <ActiveJobCard
+                    key={item.id}
+                    item={item}
+                    busy={jobs.busyId === item.id}
+                    failure={jobs.actionError?.id === item.id ? jobs.actionError.message : ''}
+                    onStart={(job) => jobs.act(job, 'start')}
+                    onComplete={(job, body) => jobs.act(job, 'complete', body)}
+                    onArrive={(job) => jobs.act(job, 'arrive')}
+                    onAskDispatch={jobs.askDispatch}
+                    onReportIssue={jobs.reportIssue}
+                    onRequestCancel={(job, detail) => jobs.act(job, 'request-cancel', { detail })}
+                    onShareLocation={jobs.shareLocation}
+                  />
+                );
+                return (
+                  <>
+                    {groups.today.length > 0 && (
+                      <section aria-labelledby="current-today-heading">
+                        <h3 id="current-today-heading" className="current-group-heading">{t('currentJobs.today')}</h3>
+                        <ul className="request-list">{groups.today.map(card)}</ul>
+                      </section>
+                    )}
+                    {groups.upcoming.length > 0 && (
+                      <section aria-labelledby="current-upcoming-heading">
+                        <h3 id="current-upcoming-heading" className="current-group-heading">{t('currentJobs.upcoming')}</h3>
+                        <ul className="request-list">{groups.upcoming.map(card)}</ul>
+                      </section>
+                    )}
+                  </>
+                );
+              })()}
+            </>
           )}
         </>
       )}

@@ -1,5 +1,4 @@
 import {
-  BOOKING_PHONE_ERROR,
   isBookingPhone,
   normalizeRiderCity,
   normalizeRiderName,
@@ -7,6 +6,8 @@ import {
   RIDER_CITY_ERROR,
   RIDER_NAME_ERROR
 } from '../../../../shared/driver-trip.mjs';
+import { INDIAN_MOBILE_ERROR, isIndianMobile } from '../../../../shared/account.mjs';
+import { t } from '../../i18n.js';
 
 export const RIDER_SELF = 'self';
 export const RIDER_CONTACT = 'contact';
@@ -15,11 +16,11 @@ export const ADD_CONTACT = '__add_contact__';
 const STRUCTURED_KINDS = { for_me: RIDER_SELF, add_contact: RIDER_CONTACT };
 
 const BASIC_CHOICES = [
-  { kind: RIDER_SELF, label: 'For me' },
-  { kind: RIDER_CONTACT, label: 'A contact' }
+  { kind: RIDER_SELF, get label() { return t('review.forMe'); } },
+  { kind: RIDER_CONTACT, get label() { return t('rider.aContact'); } }
 ];
 
-const PHONE_ERROR = 'Enter a valid phone number with at least seven digits.';
+const phoneError = () => t('rider.phoneInvalid');
 
 export function riderChoices(service) {
   if (service?.driverBookingMode !== 'structured') return BASIC_CHOICES;
@@ -28,7 +29,7 @@ export function riderChoices(service) {
     .filter(({ id }) => STRUCTURED_KINDS[id])
     .map(({ id, label }) => ({
       kind: STRUCTURED_KINDS[id],
-      label: typeof label === 'string' && label.trim() ? label.trim() : (id === 'for_me' ? 'For me' : 'A contact')
+      label: typeof label === 'string' && label.trim() ? label.trim() : (id === 'for_me' ? t('review.forMe') : t('rider.aContact'))
     }));
   return mapped.length ? mapped : BASIC_CHOICES;
 }
@@ -94,14 +95,16 @@ export function withRider(driver, rider, { confirm = false } = {}) {
 export function validateRider(rider, { structured = false, accountPhone, selfPhone } = {}) {
   if (!rider) return {};
   if (rider.kind === RIDER_SELF) {
-    if (normalizeRiderPhone(accountPhone) || normalizeRiderPhone(selfPhone)) return {};
-    return { selfPhone: BOOKING_PHONE_ERROR };
+    // Stored account numbers keep working; a typed self phone must be an
+    // Indian mobile, mirroring the server rule (AUD-031).
+    if (normalizeRiderPhone(accountPhone) || isIndianMobile(selfPhone)) return {};
+    return { selfPhone: INDIAN_MOBILE_ERROR };
   }
   if (rider.kind !== RIDER_CONTACT) return {};
   const prefix = structured ? 'driverBooking.trip.riderContact.' : 'rider.';
   const errors = {};
   if (!normalizeRiderName(rider.copy?.name)) errors[`${prefix}name`] = RIDER_NAME_ERROR;
-  if (!isBookingPhone(rider.copy?.phone ?? '')) errors[`${prefix}phone`] = PHONE_ERROR;
+  if (!isBookingPhone(rider.copy?.phone ?? '')) errors[`${prefix}phone`] = phoneError();
   if (!normalizeRiderCity(rider.copy?.city)) errors[`${prefix}city`] = RIDER_CITY_ERROR;
   return errors;
 }
@@ -109,7 +112,7 @@ export function validateRider(rider, { structured = false, accountPhone, selfPho
 export function validateContactForm(values) {
   const errors = {};
   if (!normalizeRiderName(values.name)) errors.name = RIDER_NAME_ERROR;
-  if (!isBookingPhone(String(values.phone ?? '').trim())) errors.phone = PHONE_ERROR;
+  if (!isBookingPhone(String(values.phone ?? '').trim())) errors.phone = phoneError();
   if (!normalizeRiderCity(values.city)) errors.city = RIDER_CITY_ERROR;
   return errors;
 }

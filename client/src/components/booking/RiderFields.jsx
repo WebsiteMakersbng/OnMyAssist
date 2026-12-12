@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { normalizeRiderPhone, phoneDigits, RIDER_CITY_MAX_LENGTH } from '../../../../shared/driver-trip.mjs';
 import {
@@ -15,7 +16,7 @@ function emptyForm() {
   return { name: '', phone: '', city: '' };
 }
 
-// "Is the trip for you or a contact?" for both Driver Assist modes.
+// t('rider.whoIsTripFor') for both Driver Assist modes.
 export default function RiderFields({
   rider,
   service,
@@ -37,11 +38,12 @@ export default function RiderFields({
   onSaveContact,
   onRemoveContact
 }) {
+  useLocale();
   const baseId = useId();
   const choices = riderChoices(service);
   const canPickSelf = choices.some(({ kind }) => kind === RIDER_SELF);
   const canPickContact = choices.some(({ kind }) => kind === RIDER_CONTACT);
-  const selfLabel = choices.find(({ kind }) => kind === RIDER_SELF)?.label ?? 'For me';
+  const selfLabel = choices.find(({ kind }) => kind === RIDER_SELF)?.label ?? t('review.forMe');
   const [mode, setMode] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [formErrors, setFormErrors] = useState({});
@@ -121,9 +123,9 @@ export default function RiderFields({
         if (failure.code === 'trip_contact_removed') {
           // Reload the confirmed list; the previous rider selection stays as it is.
           onRetryContacts();
-          setActionError('This contact was removed. Check the list and add it again if you still need it.');
+          setActionError(t('rider.contactRemoved'));
         } else {
-          setActionError('This contact could not be saved. Check the details and try again.');
+          setActionError(t('rider.contactSaveFailed'));
         }
       } else {
         setActionError(failure.message);
@@ -156,13 +158,13 @@ export default function RiderFields({
   // The blank option covers three states: no contact picked yet, a contact removed
   // elsewhere (This trip only), or an add form that was cancelled.
   const placeholder = !selected && !readOnly
-    ? tripOnly && rider?.copy ? 'This trip only' : canPickContact ? 'Choose a saved contact' : null
+    ? tripOnly && rider?.copy ? t('review.thisTripOnly') : canPickContact ? t('rider.chooseSavedContact') : null
     : null;
 
   return (
     <div className="fields rider-fields">
-      <div className="field" data-invalid={Boolean(riderErrors.rider)}>
-        <label htmlFor={`${baseId}-choice`}>Is the trip for you or a contact?</label>
+      <div className="field" data-invalid={Boolean(riderErrors.rider || (!rider?.copy && (nameError || phoneError || cityError)))}>
+        <label htmlFor={`${baseId}-choice`}>{t('rider.whoIsTripFor')}</label>
         <select
           id={`${baseId}-choice`}
           ref={selectRef}
@@ -181,18 +183,18 @@ export default function RiderFields({
               {contact.name} · {contact.phone}
             </option>
           ))}
-          {canPickContact && <option value={ADD_CONTACT}>Add a contact…</option>}
+          {canPickContact && <option value={ADD_CONTACT}>{t('rider.addContactEllipsis')}</option>}
         </select>
         {riderErrors.rider && <p className="field__error" id={`${baseId}-choice-error`}>{riderErrors.rider}</p>}
-        {loading && <p className="hint" role="status">Loading your saved contacts…</p>}
+        {loading && <p className="hint" role="status">{t('rider.loadingContacts')}</p>}
         {failed && (
           <p className="hint" role="status">
             Your saved contacts did not load.{' '}
-            <button type="button" className="text-link" onClick={onRetryContacts} disabled={busy}>Retry</button>
+            <button type="button" className="text-link" onClick={onRetryContacts} disabled={busy}>{t('common.retry')}</button>
           </p>
         )}
         {!loading && !failed && saved.length === 0 && canPickContact && mode !== 'add' && (
-          <p className="hint">No saved contacts yet. Choose Add a contact to save one for next time.</p>
+          <p className="hint">{t('rider.noContacts')}</p>
         )}
         {news && <p className="hint" role="status">{news}</p>}
         {removedNotice && <p className="hint" role="status">{removedNotice}</p>}
@@ -201,12 +203,12 @@ export default function RiderFields({
       {rider?.kind === RIDER_SELF && mode !== 'add' && (
         validAccountPhone ? (
           <div className="rider-fields__note">
-            <p className="hint">Account mobile: <strong>{validAccountPhone}</strong></p>
+            <p className="hint">{t('rider.accountMobile')} <strong>{validAccountPhone}</strong></p>
             {selfPhoneError && <p className="field__error">{selfPhoneError}</p>}
           </div>
         ) : (
           <div className="field" data-invalid={Boolean(selfPhoneError)}>
-            <label htmlFor={`${baseId}-self-phone`}>Your mobile number</label>
+            <label htmlFor={`${baseId}-self-phone`}>{t('rider.yourMobile')}</label>
             <input
               id={`${baseId}-self-phone`}
               type="tel"
@@ -219,7 +221,7 @@ export default function RiderFields({
               onChange={(event) => onSelfPhoneChange(event.target.value)}
             />
             <p className="hint" id={`${baseId}-self-phone-hint`}>
-              Used for this trip only. This does not change your account mobile.
+              {t('rider.tripOnlyNote')}
             </p>
             {selfPhoneError && (
               <p className="field__error" id={`${baseId}-self-phone-error`}>{selfPhoneError}</p>
@@ -231,13 +233,13 @@ export default function RiderFields({
       {accountRefreshFailed && mode !== 'add' && (
         <p className="hint" role="status">
           Your account mobile could not be refreshed.{' '}
-          <button type="button" className="text-link" onClick={onRetryAccount}>Retry</button>
+          <button type="button" className="text-link" onClick={onRetryAccount}>{t('common.retry')}</button>
         </p>
       )}
 
       {tripOnly && rider?.copy && mode !== 'add' && (
         <div className="rider-fields__trip-only">
-          <p role="status"><strong>This trip only</strong></p>
+          <p role="status"><strong>{t('review.thisTripOnly')}</strong></p>
           <p className="hint">{rider.copy.name} · {rider.copy.phone}{rider.copy.city ? ` · ${rider.copy.city}` : ''}</p>
           {distinctBackup(rider.copy.phone) && (
             <p className="hint">Backup mobile: {distinctBackup(rider.copy.phone)}</p>
@@ -254,7 +256,7 @@ export default function RiderFields({
                 saveId.current = null;
               }}
               disabled={busy}
-            >Add a contact</button>
+            >{t('rider.addContact')}</button>
           )}
         </div>
       )}
@@ -267,7 +269,7 @@ export default function RiderFields({
           </p>
           {!confirmRemove && (
             <button type="button" className="btn btn--ghost btn--small" onClick={() => setConfirmRemove(true)} disabled={busy}>
-              Remove contact
+              {t('rider.removeContact')}
             </button>
           )}
         </>
@@ -278,10 +280,10 @@ export default function RiderFields({
           <p id={`${baseId}-remove`}>Remove {selected.name} from your saved contacts? This trip keeps the rider details.</p>
           <div className="rider-fields__actions">
             <button type="button" className="btn btn--danger btn--small" onClick={removeSelected} disabled={busy}>
-              {busy ? 'Removing…' : 'Remove contact'}
+              {busy ? t('rider.removing') : t('rider.removeContact')}
             </button>
             <button type="button" className="btn btn--ghost btn--small" onClick={() => setConfirmRemove(false)} disabled={busy}>
-              Cancel
+              {t('common.cancel')}
             </button>
           </div>
         </div>
@@ -291,11 +293,11 @@ export default function RiderFields({
 
       {mode === 'add' && (
         <fieldset className="builder rider-fields__add">
-          <legend>Add a contact</legend>
-          <p className="hint">Saved contacts are available in your future bookings on this account.</p>
+          <legend>{t('rider.addContact')}</legend>
+          <p className="hint">{t('rider.savedAvailableNote')}</p>
           {actionError && <p className="alert" role="alert">{actionError}</p>}
           <div className="field" data-invalid={Boolean(formErrors.name)}>
-            <label htmlFor={`${baseId}-name`}>Contact name</label>
+            <label htmlFor={`${baseId}-name`}>{t('rider.contactName')}</label>
             <input
               id={`${baseId}-name`}
               value={form.name}
@@ -308,7 +310,7 @@ export default function RiderFields({
             {formErrors.name && <p className="field__error" id={`${baseId}-name-error`}>{formErrors.name}</p>}
           </div>
           <div className="field" data-invalid={Boolean(formErrors.phone)}>
-            <label htmlFor={`${baseId}-phone`}>Mobile number</label>
+            <label htmlFor={`${baseId}-phone`}>{t('register.mobileNumber')}</label>
             <input
               id={`${baseId}-phone`}
               type="tel"
@@ -322,7 +324,7 @@ export default function RiderFields({
             {formErrors.phone && <p className="field__error" id={`${baseId}-phone-error`}>{formErrors.phone}</p>}
           </div>
           <div className="field" data-invalid={Boolean(formErrors.city)}>
-            <label htmlFor={`${baseId}-city`}>City</label>
+            <label htmlFor={`${baseId}-city`}>{t('rider.city')}</label>
             <input
               id={`${baseId}-city`}
               maxLength={RIDER_CITY_MAX_LENGTH}
@@ -336,10 +338,10 @@ export default function RiderFields({
           </div>
           <div className="rider-fields__actions">
             <button type="button" className="btn btn--small" disabled={busy} onClick={submitAdd}>
-              {busy ? 'Saving…' : 'Save contact'}
+              {busy ? t('rider.saving') : t('rider.saveContact')}
             </button>
             <button type="button" className="btn btn--ghost btn--small" disabled={busy} onClick={closeAdd}>
-              Cancel
+              {t('common.cancel')}
             </button>
           </div>
         </fieldset>

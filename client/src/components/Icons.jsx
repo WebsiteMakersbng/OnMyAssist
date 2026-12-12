@@ -215,6 +215,80 @@ export function Plus({ size = 16 }) {
   );
 }
 
+export function Car({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <path d="M2.25 11.5v-2.25c0-.4.3-.7.7-.7h.8l1.1-2.55c.2-.5.7-.9 1.25-.9h3.8c.55 0 1.05.4 1.25.9l1.1 2.55h.8c.4 0 .7.3.7.7V11.5" />
+      <path d="M2.25 11.5h1.9M11.85 11.5h1.9" />
+      <circle cx="5.1" cy="11.6" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="10.9" cy="11.6" r="1.15" fill="currentColor" stroke="none" />
+    </Icon>
+  );
+}
+
+export function Tag({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <path d="M2.5 2.5h5l6 6-5 5-6-6v-5Z" />
+      <circle cx="5.4" cy="5.4" r="1.1" />
+    </Icon>
+  );
+}
+
+export function Mail({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <rect x="2" y="4" width="12" height="8" rx="1.5" />
+      <path d="m2.6 5.4 5.4 3.7 5.4-3.7" />
+    </Icon>
+  );
+}
+
+export function Instagram({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <rect x="3" y="3" width="10" height="10" rx="3" />
+      <circle cx="8" cy="8" r="2.6" />
+      <path d="M11.15 4.85h.01" strokeWidth="1.8" />
+    </Icon>
+  );
+}
+
+export function Youtube({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <rect x="2" y="4.5" width="12" height="7" rx="2" />
+      <path d="M6.8 6.3 10.7 8l-3.9 1.7V6.3Z" fill="currentColor" stroke="none" />
+    </Icon>
+  );
+}
+
+export function XSocial({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <path
+        d="M3.8 3h1.9l2.7 3.7L11.6 3h1.9l-4.2 5 4.4 5.8h-1.9l-3-4-3.8 4.2H2.1l4.6-5.4L3.8 3Z"
+        fill="currentColor"
+        stroke="none"
+      />
+    </Icon>
+  );
+}
+
+export function LinkedIn({ size = 16 }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M4.98 3.5C4.98 4.88 3.87 6 2.5 6S0 4.88 0 3.5 1.12 1 2.5 1s2.48 1.12 2.48 2.5ZM.22 8.09h4.56V23H.22V8.09ZM8.34 8.09h4.37v2.04h.06c.61-1.15 2.1-2.37 4.32-2.37 4.62 0 5.47 3.04 5.47 7v8.24h-4.55v-7.3c0-1.74-.03-3.99-2.43-3.99-2.44 0-2.81 1.9-2.81 3.86V23H8.34V8.09Z" />
+    </svg>
+  );
+}
+
 export function Close({ size = 16 }) {
   return (
     <Icon size={size}>

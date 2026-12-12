@@ -59,6 +59,20 @@ export function validateDriverTrip(input, choices, booker, phone, errors, now = 
   if (pickupLandmark !== undefined) trip.pickupLandmark = pickupLandmark;
   trip.destination = text('destination', input?.destination, 500, 'a destination');
 
+  // Optional approximate distance (AUD-027): a display-only estimate aid,
+  // snapshotted with the trip. The charged distance is always the actual.
+  const rawDistance = input?.approxDistanceKm;
+  if (rawDistance !== undefined && rawDistance !== '') {
+    const km = typeof rawDistance === 'number'
+      ? rawDistance
+      : typeof rawDistance === 'string' && rawDistance.trim() !== '' ? Number(rawDistance) : NaN;
+    if (!Number.isFinite(km) || km <= 0 || km > 10000) {
+      error('approxDistanceKm', 'Enter an approximate distance above 0 and up to 10,000 km, or leave it blank.');
+    } else {
+      trip.approxDistanceKm = Math.round(km * 100) / 100;
+    }
+  }
+
   let pickup;
   if (choices.timing?.id === 'schedule') {
     pickup = localDateTime('schedule', input?.schedule);

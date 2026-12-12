@@ -3,147 +3,126 @@ import { api } from '../api.js';
 
 const AuthContext = createContext(null);
 const STORAGE_KEY = 'oma.auth';
+const ROLES = ['customer', 'employee', 'admin'];
 
-function readSession() {
+// Only the user profile is persisted. The session itself lives in the
+// httpOnly cookie set by the server (AUD-003); any token handed to signIn
+// stays in memory for this tab and is never written to localStorage.
+function readStoredUser() {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY));
-    if (parsed?.token && parsed?.user?.role) return parsed;
+    if (parsed?.user?.role && ROLES.includes(parsed.user.role)) return parsed.user;
     return null;
   } catch {
     return null;
   }
 }
 
-function sessionKey(entry) {
-  return entry?.token ? `${entry.token}:${entry.user?.id ?? ''}` : null;
+function persistUser(user) {
+  if (user) window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ user }));
+  else window.localStorage.removeItem(STORAGE_KEY);
 }
 
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(readSession);
-  const [checkState, setCheckState] = useState(() => (readSession()?.token ? 'checking' : 'ready'));
+  const [user, setUser] = useState(readStoredUser);
+  const [token, setToken] = useState(null);
+  const [checkState, setCheckState] = useState(() => (readStoredUser() ? 'checking' : 'ready'));
   const [attempt, setAttempt] = useState(0);
+  // Set only when the server ends the session (401/403), so the login page
+  // can say so instead of ejecting silently (AUD-029).
+  const [sessionEnded, setSessionEnded] = useState(false);
 
-  // A refresh token, so a session the sign in dialog just verified is not checked twice.
-  const verified = useRef(null);
-  const sessionRef = useRef(session);
-  sessionRef.current = session;
+  const userRef = useRef(user);
+  userRef.current = user;
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
+  const verifiedUserId = useRef(null);
 
   const signIn = useCallback((next) => {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    verified.current = sessionKey(next);
-    setSession(next);
+    const nextUser = next?.user || null;
+    setToken(next?.token || null);
+    verifiedUserId.current = nextUser?.id ?? null;
+    setUser(nextUser);
+    persistUser(nextUser);
     setCheckState('ready');
+    setSessionEnded(false);
   }, []);
 
-  const signOut = useCallback(() => {
-    window.localStorage.removeItem(STORAGE_KEY);
-    verified.current = null;
-    setSession(null);
+  const signOut = useCallback((options) => {
+    if (options?.expired === true) setSessionEnded(true);
+    verifiedUserId.current = null;
+    setToken(null);
+    setUser(null);
+    persistUser(null);
     setCheckState('ready');
   }, []);
 
   const retrySessionCheck = useCallback(() => setAttempt((previous) => previous + 1), []);
 
   const refreshAccount = useCallback(async () => {
-    const current = sessionRef.current;
-    const currentToken = current?.token;
-    const currentUserId = current?.user?.id;
-    if (!currentToken) return null;
+    const expectedUserId = userRef.current?.id;
+    if (expectedUserId == null && !tokenRef.current) return null;
     try {
-      const data = await api('/auth/me', { headers: { Authorization: `Bearer ${currentToken}` } });
-      const stored = readSession();
-      if (stored?.token !== currentToken || stored?.user?.id !== currentUserId) {
-        if (!stored) {
-          verified.current = null;
-          setSession(null);
-          setCheckState('ready');
-        } else {
-          verified.current = null;
-          setSession(stored);
-          setCheckState(stored.token ? 'checking' : 'ready');
-        }
-        return null;
-      }
+      const data = await api('/auth/me', tokenRef.current ? { token: tokenRef.current } : {});
+      if (userRef.current?.id !== expectedUserId) return null;
       if (!data?.user) return null;
-      setSession((prev) => (prev?.token === currentToken && prev?.user?.id === currentUserId
-        ? { ...prev, user: data.user }
-        : prev));
-      window.localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ token: currentToken, user: data.user })
-      );
+      setUser(data.user);
+      persistUser(data.user);
       return data.user;
     } catch (error) {
-      const stored = readSession();
-      if (stored?.token !== currentToken || stored?.user?.id !== currentUserId) {
-        if (!stored) {
-          verified.current = null;
-          setSession(null);
-          setCheckState('ready');
-        } else {
-          verified.current = null;
-          setSession(stored);
-          setCheckState(stored.token ? 'checking' : 'ready');
-        }
-        return null;
-      }
+      if (userRef.current?.id !== expectedUserId) return null;
       if (error.status === 401 || error.status === 403) {
-        signOut();
+        signOut({ expired: true });
         return null;
       }
       throw error;
     }
   }, [signOut]);
 
-  // Another tab signing in, out, or switching account changes this tab's identity too.
+  // Another tab signing in, out, or switching account changes this tab too.
   useEffect(() => {
     const onStorage = (event) => {
       if (event.key !== STORAGE_KEY && event.key !== null) return;
-      const next = readSession();
-      const current = sessionRef.current;
-      if (next?.token === current?.token && next?.user?.id === current?.user?.id) return;
-      verified.current = null;
-      setSession(next);
-      setCheckState(next?.token ? 'checking' : 'ready');
+      const stored = readStoredUser();
+      const currentId = userRef.current?.id ?? null;
+      if ((stored?.id ?? null) === currentId && stored?.role === userRef.current?.role) return;
+      verifiedUserId.current = null;
+      setToken(null);
+      setUser(stored);
+      setCheckState(stored ? 'checking' : 'ready');
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
   useEffect(() => {
-    if (!session?.token) {
+    if (!user) {
       setCheckState('ready');
       return undefined;
     }
-    const key = sessionKey(session);
-    if (verified.current === key && attempt === 0) {
-      verified.current = null;
+    if (verifiedUserId.current === user.id && attempt === 0) {
+      verifiedUserId.current = null;
       return undefined;
     }
+    const expectedUserId = user.id;
+    const expectedToken = token;
     let active = true;
-    const expectedToken = session.token;
-    const expectedUserId = session.user?.id;
     setCheckState('checking');
-    api('/auth/me', { headers: { Authorization: `Bearer ${expectedToken}` } })
+    api('/auth/me', expectedToken ? { token: expectedToken } : {})
       .then((data) => {
         if (!active || !data?.user) return;
-        const stored = readSession();
-        if (stored?.token !== expectedToken || stored?.user?.id !== expectedUserId) return;
-        setSession((current) => (current?.token === expectedToken && current?.user?.id === expectedUserId
-          ? { ...current, user: data.user }
-          : current));
-        window.localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({ token: expectedToken, user: data.user })
-        );
+        if (userRef.current?.id !== expectedUserId) return;
+        // A profile persisted by an older build included a raw token;
+        // rewrite storage in the profile-only shape.
+        setUser(data.user);
+        persistUser(data.user);
         setCheckState('ready');
       })
       .catch((error) => {
         if (!active) return;
-        const stored = readSession();
-        if (stored?.token !== expectedToken || stored?.user?.id !== expectedUserId) return;
+        if (userRef.current?.id !== expectedUserId) return;
         if (error.status === 401 || error.status === 403) {
-          signOut();
+          signOut({ expired: true });
         } else {
           setCheckState('failed');
         }
@@ -151,12 +130,14 @@ export function AuthProvider({ children }) {
     return () => {
       active = false;
     };
-  }, [session?.token, session?.user?.id, attempt, signOut]);
+    // Re-check when the stored profile identity changes or a retry is asked.
+  }, [user?.id, attempt, signOut]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const value = useMemo(
     () => ({
-      token: session?.token || null,
-      user: session?.user || null,
+      token,
+      user,
+      sessionEnded,
       checking: checkState === 'checking',
       checkFailed: checkState === 'failed',
       retrySessionCheck,
@@ -164,7 +145,7 @@ export function AuthProvider({ children }) {
       signIn,
       signOut
     }),
-    [session, checkState, retrySessionCheck, refreshAccount, signIn, signOut]
+    [token, user, sessionEnded, checkState, retrySessionCheck, refreshAccount, signIn, signOut]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

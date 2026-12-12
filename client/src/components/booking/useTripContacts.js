@@ -1,9 +1,10 @@
+import { t } from '../../i18n.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api.js';
 import { byContactNameAscThenId } from '../../dashboards/customer/customerUtils.js';
 
-function ownerKeyOf(token, customerId) {
-  return token && customerId != null ? `${token}:${customerId}` : null;
+function ownerKeyOf(customerId) {
+  return customerId != null ? `u:${customerId}` : null;
 }
 
 function isAuthError(error) {
@@ -14,8 +15,8 @@ function isAuthError(error) {
 // account and token it started under, and returned state is gated synchronously
 // by { token, customerId } so another account's rows never flash on switch.
 export function useTripContacts({ token, customerId, enabled = true, onAuthError } = {}) {
-  const usable = Boolean(enabled && token && customerId != null);
-  const currentOwnerKey = usable ? ownerKeyOf(token, customerId) : null;
+  const usable = Boolean(enabled && customerId != null);
+  const currentOwnerKey = usable ? ownerKeyOf(customerId) : null;
 
   const [state, setState] = useState({ ownerKey: null, contacts: null, error: false, errorMessage: '' });
   const [busyState, setBusyState] = useState({ ownerKey: null, active: false });
@@ -75,7 +76,7 @@ export function useTripContacts({ token, customerId, enabled = true, onAuthError
           ownerKey: owner.key,
           contacts: current.ownerKey === owner.key ? current.contacts : null,
           error: true,
-          errorMessage: loadError.message || 'Could not load your saved trip contacts.'
+          errorMessage: loadError.message || t('contacts.loadFailed')
         }));
         return null;
       });
@@ -98,7 +99,7 @@ export function useTripContacts({ token, customerId, enabled = true, onAuthError
 
   async function save(values, { id }) {
     const owner = account.current;
-    if (!owner) throw new Error('Sign in again to save this contact.');
+    if (!owner) throw new Error(t('booking.signInAgainToSave'));
     if (mutationInFlight.current) return null;
     const epochAtStart = epoch.current;
     mutationInFlight.current = true;
@@ -142,7 +143,7 @@ export function useTripContacts({ token, customerId, enabled = true, onAuthError
 
   async function update(contactId, values) {
     const owner = account.current;
-    if (!owner) throw new Error('Sign in again to update this contact.');
+    if (!owner) throw new Error(t('booking.signInAgainToUpdate'));
     if (mutationInFlight.current) return null;
     const epochAtStart = epoch.current;
     mutationInFlight.current = true;
@@ -185,7 +186,7 @@ export function useTripContacts({ token, customerId, enabled = true, onAuthError
 
   async function remove(contactId) {
     const owner = account.current;
-    if (!owner) throw new Error('Sign in again to remove this contact.');
+    if (!owner) throw new Error(t('booking.signInAgainToRemove'));
     if (mutationInFlight.current) return false;
     const epochAtStart = epoch.current;
     mutationInFlight.current = true;
@@ -212,7 +213,7 @@ export function useTripContacts({ token, customerId, enabled = true, onAuthError
           contacts: base.filter(({ id }) => id !== contactId)
         };
       });
-      setRemovedState({ ownerKey: owner.key, text: 'Contact removed.' });
+      setRemovedState({ ownerKey: owner.key, text: t('booking.contactRemoved') });
       setOutcomeState({ ownerKey: owner.key, value: { removedId: contactId } });
       return true;
     } catch (failure) {

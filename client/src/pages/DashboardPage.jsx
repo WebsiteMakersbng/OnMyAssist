@@ -1,19 +1,20 @@
-import { useEffect } from 'react';
+import { lazy, useEffect } from 'react';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth/AuthContext.jsx';
-import AdminDashboard from '../dashboards/AdminDashboard.jsx';
 import { ADMIN_SECTIONS } from '../dashboards/admin/sections.js';
 import { CUSTOMER_SECTIONS } from '../dashboards/customer/customerUtils.js';
 import { EMPLOYEE_SECTIONS } from '../dashboards/employee/employeeUtils.js';
-import CustomerDashboard from '../dashboards/CustomerDashboard.jsx';
-import EmployeeDashboard from '../dashboards/EmployeeDashboard.jsx';
+import { ForcedPasswordChange } from '../dashboards/ProfilePanel.jsx';
 
+const AdminDashboard = lazy(() => import('../dashboards/AdminDashboard.jsx'));
+const CustomerDashboard = lazy(() => import('../dashboards/CustomerDashboard.jsx'));
+const EmployeeDashboard = lazy(() => import('../dashboards/EmployeeDashboard.jsx'));
 const ROLES = ['customer', 'employee', 'admin'];
 
 export default function DashboardPage() {
   const { role, section } = useParams();
-  const { search, hash } = useLocation();
+  const { pathname, search, hash } = useLocation();
   const { token, user, signOut } = useAuth();
   const activeRole = ROLES.includes(role) ? role : null;
   const staleSession = Boolean(user && !ROLES.includes(user.role));
@@ -27,24 +28,38 @@ export default function DashboardPage() {
     return <Navigate to={{ pathname, search, hash }} replace />;
   }
 
-  if (!token || !user) {
-    return <Navigate to={`/login?role=${activeRole || 'customer'}`} replace />;
+  // Signed-out deep links survive the login round trip (AUD-029): carry the
+  // full intended path, section, search, and hash; LoginPage validates it.
+  const loginPath = `/login?role=${activeRole || 'customer'}&returnTo=${encodeURIComponent(`${pathname}${search}${hash}`)}`;
+
+  if (!user) {
+    return <Navigate to={loginPath} replace />;
   }
 
   if (staleSession) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to={loginPath} replace />;
   }
 
   if (user.role !== activeRole) {
     return <Navigate to={`/dashboard/${user.role}`} replace />;
   }
 
-  if (section && !(
+  if (section && section !== 'profile' && !(
     (activeRole === 'admin' && ADMIN_SECTIONS.includes(section)) ||
     (activeRole === 'customer' && CUSTOMER_SECTIONS.includes(section)) ||
     (activeRole === 'employee' && EMPLOYEE_SECTIONS.includes(section))
   )) {
     return <Navigate to={`/dashboard/${activeRole}`} replace />;
+  }
+
+  // Seeded/generated passwords must rotate before any dashboard use; the
+  // profile section stays reachable so the change form has a home (AUD-001).
+  if (user.mustChangePassword && section !== 'profile') {
+    return (
+      <div className="shell">
+        <ForcedPasswordChange user={user} />
+      </div>
+    );
   }
 
   function handleSignOut() {

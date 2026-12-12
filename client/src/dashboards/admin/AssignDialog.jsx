@@ -1,14 +1,18 @@
+import { t, useLocale } from '../../i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api.js';
 
 function EmployeeOption({ employee, selected, disabled, onPick }) {
+  useLocale();
   return (
     <label className="assign-option" data-selected={selected}>
       <input type="radio" name="employee" checked={selected} disabled={disabled} onChange={() => onPick(employee.id)} />
       <span>
-        <span className="assign-option__name">{employee.displayName}</span>
+        <span className="assign-option__name">{employee.displayName}
+          {employee.isCustomerFavourite && <span className="chip" aria-label={t('assign.favouriteDriverLabel')}> {t('assign.customerFavourite')}</span>}
+        </span>
         <span className="assign-option__meta">
-          {employee.area ? employee.area.name : 'No area'}
+          {employee.area ? employee.area.name : t('adminOverview.noArea')}
           {employee.phone ? ` · ${employee.phone}` : ''}
         </span>
         <span className="assign-option__meta">
@@ -20,6 +24,7 @@ function EmployeeOption({ employee, selected, disabled, onPick }) {
 }
 
 export default function AssignDialog({ request, action, token, onClose, onAssigned }) {
+  useLocale();
   const [employees, setEmployees] = useState(null);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
@@ -45,7 +50,7 @@ export default function AssignDialog({ request, action, token, onClose, onAssign
       .then((data) => {
         if (controller.signal.aborted) return;
         if (data.assignmentId !== expectedAssignmentId) {
-          setLoadError('This request changed. Close this window to review the latest assignment.');
+          setLoadError(t('assign.requestChanged'));
           return;
         }
         setEmployees(data.employees);
@@ -102,23 +107,23 @@ export default function AssignDialog({ request, action, token, onClose, onAssign
             {request.area ? ` · ${request.area.name}` : ''}
           </p>
         </div>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close assignment dialog" disabled={busy}>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label={t('assign.closeDialog')} disabled={busy}>
           ✕
         </button>
       </div>
 
       {(loadError || error) && <p className="alert" role="alert">{loadError || error}</p>}
-      {refreshing && <p className="loading-note" role="status">Checking who’s online for this service…</p>}
-      {employees?.length === 0 && <p className="dashboard-empty">No eligible employees are online for this service.</p>}
+      {refreshing && <p className="loading-note" role="status">{t('assign.checkingOnline')}</p>}
+      {employees?.length === 0 && <p className="dashboard-empty">{t('assign.noneOnline')}</p>}
 
       <div className="dispatch-tools">
-        {employees?.length > 0 && <label>Search employees
-          <input type="search" placeholder="Name, phone or area" value={search} onChange={(event) => setSearch(event.target.value)} />
+        {employees?.length > 0 && <label>{t('assign.searchDrivers')}
+          <input type="search" placeholder={t('assign.searchPlaceholder')} value={search} onChange={(event) => setSearch(event.target.value)} />
         </label>}
         <button type="button" className="chip" disabled={busy || refreshing}
-          onClick={() => setReload((current) => current + 1)}>Refresh availability</button>
+          onClick={() => setReload((current) => current + 1)}>{t('assign.refreshAvailability')}</button>
       </div>
-      {employees?.length > 0 && matching.length === 0 && <p className="dashboard-empty">No employees match your search.</p>}
+      {employees?.length > 0 && matching.length === 0 && <p className="dashboard-empty">{t('assign.noMatch')}</p>}
       {inArea.length > 0 && (
         <>
           <p className="modal__group-label">In {request.area.name}</p>
@@ -130,7 +135,7 @@ export default function AssignDialog({ request, action, token, onClose, onAssign
       )}
       {others.length > 0 && (
         <>
-          <p className="modal__group-label">{request.area ? 'Other areas' : 'Available employees'}</p>
+          <p className="modal__group-label">{request.area ? t('assign.otherAreas') : t('assign.availableDrivers')}</p>
           {others.map((employee) => (
             <EmployeeOption key={employee.id} employee={employee}
               selected={selectedId === employee.id} disabled={disabled} onPick={setSelectedId} />
@@ -138,9 +143,9 @@ export default function AssignDialog({ request, action, token, onClose, onAssign
         </>
       )}
       {employees?.length > 0 && <div className="assign-submit">
-        <p className="muted">{selected ? selected.displayName : 'Choose an employee'}</p>
+        <p className="muted">{selected ? selected.displayName : t('assign.chooseEmployee')}</p>
         <button type="button" className="btn btn--small" disabled={disabled || !selected}
-          onClick={() => assign(selected)}>{busy ? 'Sending offer…' : `${action} booking`}</button>
+          onClick={() => assign(selected)}>{busy ? t('assign.sendingOffer') : `${action} ${t('assign.bookingWord')}`}</button>
       </div>}
     </dialog>
   );

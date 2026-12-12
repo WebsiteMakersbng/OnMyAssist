@@ -229,9 +229,11 @@ describe('Driver Assist booking settings (spec 0001)', () => {
     }
   });
 
-  it('offers only Driver Assist in the admin catalog and for new bookings', async () => {
+  it('offers only Driver Assist for new bookings', async () => {
+    // AUD-071: the admin catalog now lists every service (paused
+    // generic rows included); booking still offers Driver Assist only.
     const { services: catalog } = await json('/admin/services', 200, { token: admin });
-    assert.deepEqual(catalog.map(({ slug }) => slug), ['driver-assist']);
+    assert.deepEqual(catalog.map(({ slug }) => slug), ['driver-assist', 'bodyguard']);
     const [otherService] = await query("SELECT id FROM services WHERE slug = 'bodyguard'");
 
     for (const [url, token] of [['/services', undefined], ['/customer/services', customer]]) {
@@ -242,11 +244,14 @@ describe('Driver Assist booking settings (spec 0001)', () => {
     const body = { serviceId: otherService.id };
     await json('/booking/check', 404, { method: 'POST', body });
     await submitBooking(body, 404);
-    await json('/admin/services', 404, {
+    // AUD-071: create exists now, but a taken slug (here the Driver
+    // Assist slug reused under a new name) is a 409, not a 404.
+    const conflict = await json('/admin/services', 409, {
       token: admin,
       method: 'POST',
-      body: { ...catalog[0], name: 'New service' }
+      body: { ...catalog[0], name: 'New service', paymentTiming: 'before_trip' }
     });
+    assert.equal(conflict.code, 'service_slug_conflict');
     await json(`/admin/services/${catalog[0].id}`, 404, { token: admin, method: 'DELETE' });
     assert.deepEqual(await loadDriver(), catalog[0]);
   });
@@ -688,7 +693,7 @@ describe('Driver Assist booking settings (spec 0001)', () => {
         return settings;
       }],
       // The built-in choice set must stay complete.
-      ['driverBookingSettings.tripArea', 'Keep every built in choice exactly once.', (settings) => {
+      ['driverBookingSettings.tripArea', 'Keep every built-in category and use a unique ID for each added category.', (settings) => {
         settings.tripArea.choices = settings.tripArea.choices.filter(({ id }) => id !== 'outstation');
         return settings;
       }],
@@ -721,16 +726,19 @@ describe('Driver Assist booking settings (spec 0001)', () => {
     assert.equal((await publicDriver()).driverBookingMode, 'legacy');
   });
 
-  it('returns 404 for updates to services outside the admin catalog', async () => {
+  it('updates a generic service through the generic editor path', async () => {
+    // AUD-071: generic rows are editable now (slug unchanged, no
+    // driver revisions/pricing); booking still rejects them (above).
     const driver = await loadDriver();
     const [bodyguard] = await query("SELECT * FROM services WHERE slug = 'bodyguard'");
-    for (const id of [bodyguard.id, 'invalid']) {
-      await json(`/admin/services/${id}`, 404, {
-        token: admin, method: 'PUT', body: { ...driver, name: 'Updated service' }
-      });
-    }
-    const [unchanged] = await query('SELECT * FROM services WHERE id = ?', [bodyguard.id]);
-    assert.deepEqual(unchanged, bodyguard);
+    const updated = await json(`/admin/services/${bodyguard.id}`, 200, {
+      token: admin, method: 'PUT', body: { ...driver, name: 'Updated service' }
+    });
+    assert.equal(updated.service.name, 'Updated service');
+    assert.equal(updated.service.slug, 'bodyguard');
+    await json(`/admin/services/invalid`, 404, {
+      token: admin, method: 'PUT', body: { ...driver, name: 'Updated service' }
+    });
   });
 
   it('AC-6: two competing admin edits cannot silently overwrite each other', async () => {

@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n.js';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Search } from '../../components/Icons.jsx';
 import CustomerBookingCard from './CustomerBookingCard.jsx';
@@ -15,8 +16,13 @@ export default function HistoryBookingsPanel({
   requests,
   initialError,
   onRetry,
-  payment
+  payment,
+  token,
+  hasMoreRequests = false,
+  loadingMoreRequests = false,
+  onLoadMoreRequests
 }) {
+  useLocale();
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -48,12 +54,12 @@ export default function HistoryBookingsPanel({
     <section className="dash-section customer-subpage" aria-busy={!requests && !initialError}>
       <div className="admin-panel__head">
         <div>
-          <h2>Past trips</h2>
-          <p>Completed and cancelled bookings in newest first order</p>
+          <h2>{t('history.title')}</h2>
+          <p>{t('history.subtitle')}</p>
         </div>
         {filters.hasActiveFilters && (
           <button type="button" className="btn btn--ghost btn--small" onClick={resetFilters}>
-            Reset filters
+            {t('common.resetFilters')}
           </button>
         )}
       </div>
@@ -61,36 +67,36 @@ export default function HistoryBookingsPanel({
       {!requests && initialError && (
         <div className="dashboard-feedback">
           <p className="alert" role="alert">{initialError}</p>
-          <button type="button" className="btn btn--ghost btn--small" onClick={onRetry}>Try again</button>
+          <button type="button" className="btn btn--ghost btn--small" onClick={onRetry}>{t('common.tryAgain')}</button>
         </div>
       )}
 
       {!requests && !initialError && (
-        <p className="loading-note" role="status">Loading your booking history…</p>
+        <p className="loading-note" role="status">{t('history.loading')}</p>
       )}
 
       {requests && (
         <>
           <div className="dispatch-tools customer-toolbar">
             <label>
-              Search history
+              {t('history.searchLabel')}
               <span className="customer-search-wrap">
                 <Search size={16} />
                 <input
                   type="search"
                   value={filters.qRaw}
-                  placeholder="Reference, address, rider, or driver"
+                  placeholder={t('currentBookings.searchPlaceholder')}
                   onChange={(event) => changeParam('q', event.target.value.trim() ? event.target.value : '')}
                 />
               </span>
             </label>
             <label>
-              Month
+              {t('common.month')}
               <select
                 value={filters.month}
                 onChange={(event) => changeParam('month', event.target.value)}
               >
-                <option value="">All months</option>
+                <option value="">{t('common.allMonths')}</option>
                 {monthOptions.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
@@ -101,18 +107,18 @@ export default function HistoryBookingsPanel({
           {filters.month && activeInSelectedMonth > 0 && (
             <p className="customer-month-pill" role="status">
               <span>
-                You also have {activeInSelectedMonth} active {activeInSelectedMonth === 1 ? 'booking' : 'bookings'} in {formatMonthOptionLabel(filters.month)}.
+                You also have {activeInSelectedMonth} active {activeInSelectedMonth === 1 ? t('charts.bookingWord') : t('charts.bookingsWord')} in {formatMonthOptionLabel(filters.month)}.
               </span>
               <Link to={`/dashboard/customer/current?month=${filters.month}`} className="admin-panel__link">
-                View current bookings <ArrowRight size={14} />
+                {t('history.viewCurrent')} <ArrowRight size={14} />
               </Link>
             </p>
           )}
 
-          <div className="filter-chips customer-chips" role="group" aria-label="Filter booking history by status">
+          <div className="filter-chips customer-chips" role="group" aria-label={t('history.statusFilterLabel')}>
             {['all', ...HISTORY_STATUSES].map((status) => {
               const activeChip = (filters.status || 'all') === status;
-              const label = status === 'all' ? 'All' : STATUS_LABELS[status];
+              const label = status === 'all' ? t('common.all') : STATUS_LABELS[status];
               return (
                 <button
                   key={status}
@@ -131,22 +137,30 @@ export default function HistoryBookingsPanel({
 
           {finished.length === 0 && !filters.hasActiveFilters ? (
             <div className="customer-empty-card">
-              <p className="dashboard-empty">You have no past bookings.</p>
-              <Link to="/book" className="btn btn--small">Book a service <ArrowRight size={15} /></Link>
+              <p className="dashboard-empty">{t('history.emptyText')}</p>
+              <Link to="/book" className="btn btn--small">{t('customerShell.bookAService')} <ArrowRight size={15} /></Link>
             </div>
           ) : visible.length === 0 ? (
             <div className="customer-empty-card">
-              <p className="dashboard-empty">No past bookings match these filters.</p>
+              <p className="dashboard-empty">{t('history.noMatch')}</p>
               <button type="button" className="btn btn--ghost btn--small" onClick={resetFilters}>
-                Reset filters
+                {t('common.resetFilters')}
               </button>
             </div>
           ) : (
             <ul className="customer-bookings">
               {visible.map((request) => (
-                <CustomerBookingCard key={request.id} request={request} payment={payment} />
+                <CustomerBookingCard key={request.id} request={request} payment={payment} token={token} onChanged={onRetry} />
               ))}
             </ul>
+          )}
+          {hasMoreRequests && onLoadMoreRequests && (
+            <div className="load-more-row">
+              <button type="button" className="btn btn--ghost btn--small" disabled={loadingMoreRequests}
+                onClick={onLoadMoreRequests}>
+                {loadingMoreRequests ? t('history.loadingMore') : t('history.loadMore')}
+              </button>
+            </div>
           )}
         </>
       )}

@@ -1,3 +1,4 @@
+import { t, useLocale } from '../i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import { Pin } from './Icons.jsx';
 
@@ -13,6 +14,7 @@ export function today() {
 }
 
 export function LocationField({ id, value, onChange, describedBy }) {
+  useLocale();
   const [state, setState] = useState('idle');
   const [message, setMessage] = useState('');
   const active = useRef(false);
@@ -26,13 +28,13 @@ export function LocationField({ id, value, onChange, describedBy }) {
     if (!window.isSecureContext) {
       setState('error');
       setMessage(
-        'Your browser only shares location on a secure (https or localhost) address. Enter the coordinates below instead.'
+        t('field.secureLocationNotice')
       );
       return;
     }
     if (!navigator.geolocation) {
       setState('error');
-      setMessage('This browser cannot share its location. Enter the coordinates below instead.');
+      setMessage(t('field.noLocationNotice'));
       return;
     }
     setState('locating');
@@ -52,8 +54,8 @@ export function LocationField({ id, value, onChange, describedBy }) {
         setState('error');
         setMessage(
           geoError.code === geoError.PERMISSION_DENIED
-            ? 'Location permission was denied. Allow it in the browser, or enter the coordinates below.'
-            : 'We could not read your location. Try again, or enter the coordinates below.'
+            ? t('field.locationDenied')
+            : t('field.locationUnreadable')
         );
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
@@ -66,23 +68,23 @@ export function LocationField({ id, value, onChange, describedBy }) {
   return (
     <div className="geo">
       <button type="button" className="btn btn--tint btn--small" onClick={locate} disabled={state === 'locating'}>
-        <Pin /> {state === 'locating' ? 'Finding you…' : hasFix ? 'Update my location' : 'Use my current location'}
+        <Pin /> {state === 'locating' ? t('field.findingYou') : hasFix ? t('field.updateLocation') : t('field.useMyLocation')}
       </button>
       {message && <p className="geo__message">{message}</p>}
       <div className="geo__coords">
         <label>
-          <span className="visually-hidden">Latitude</span>
-          <input id={id} aria-invalid={describedBy ? true : undefined} aria-describedby={describedBy} inputMode="decimal" placeholder="Latitude" value={current.lat} onChange={setCoord('lat')} />
+          <span className="visually-hidden">{t('field.latitude')}</span>
+          <input id={id} aria-invalid={describedBy ? true : undefined} aria-describedby={describedBy} inputMode="decimal" placeholder={t('field.latitude')} value={current.lat} onChange={setCoord('lat')} />
         </label>
         <label>
-          <span className="visually-hidden">Longitude</span>
-          <input aria-invalid={describedBy ? true : undefined} aria-describedby={describedBy} inputMode="decimal" placeholder="Longitude" value={current.lng} onChange={setCoord('lng')} />
+          <span className="visually-hidden">{t('field.longitude')}</span>
+          <input aria-invalid={describedBy ? true : undefined} aria-describedby={describedBy} inputMode="decimal" placeholder={t('field.longitude')} value={current.lng} onChange={setCoord('lng')} />
         </label>
       </div>
       {hasFix && (
         <p className="geo__fix">
           <a className="text-link" href={`https://www.google.com/maps?q=${current.lat},${current.lng}`} target="_blank" rel="noreferrer">
-            Check on the map
+            {t('field.checkOnMap')}
           </a>
           {current.accuracy != null && <span className="muted"> · accurate to about {current.accuracy} m</span>}
         </p>
@@ -97,6 +99,7 @@ const PICKUP_KEYS = ['pickup_address', 'pickup_apartment', 'pickup_landmark'];
 
 // Renders the admin-defined request fields for one service.
 export default function ServiceFields({ fields, answers, errors, onChange }) {
+  useLocale();
   function renderField(field) {
     const id = `answer-${field.key}`;
     const value = answers[field.key];
@@ -117,7 +120,7 @@ export default function ServiceFields({ fields, answers, errors, onChange }) {
     } else if (field.type === 'select' && !isPickup) {
       control = (
         <select {...common} value={value || ''} onChange={(event) => onChange(field.key, event.target.value)}>
-          <option value="">Choose…</option>
+          <option value="">{t('common.choose')}</option>
           {field.options.map((option) => (
             <option key={option} value={option}>
               {option}
@@ -148,7 +151,7 @@ export default function ServiceFields({ fields, answers, errors, onChange }) {
         data-invalid={invalid}
       >
         <label htmlFor={id}>
-          {field.label} {!field.required && <span className="hint">(optional)</span>}
+          {field.label} {!field.required && <span className="hint">{t('common.optional')}</span>}
         </label>
         {control}
         {errors[field.key] && (

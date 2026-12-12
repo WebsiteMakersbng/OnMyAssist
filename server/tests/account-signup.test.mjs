@@ -19,7 +19,9 @@ const TEST_DB = {
   host: process.env.OMA_TEST_DB_HOST || '127.0.0.1',
   port: Number(process.env.OMA_TEST_DB_PORT || 3399),
   user: process.env.OMA_TEST_DB_USER || 'root',
-  password: process.env.OMA_TEST_DB_PASSWORD || 'oma-test',
+  // ?? keeps an explicitly empty password (passwordless local test instance),
+  // matching security-core.test.mjs.
+  password: process.env.OMA_TEST_DB_PASSWORD ?? 'oma-test',
   database: `onmyassist_test_${randomUUID().replaceAll('-', '')}`
 };
 
@@ -30,7 +32,10 @@ for (const [key, value] of Object.entries({
   DB_PASSWORD: TEST_DB.password,
   DB_NAME: TEST_DB.database,
   DB_POOL_SIZE: '10',
-  NODE_ENV: 'test'
+  NODE_ENV: 'test',
+  // Scope 13: the whole suite runs with signup OTP switched on, yet every
+  // registration below sends no mobile verification token.
+  OTP_ENABLED: 'true'
 })) process.env[key] = value;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -44,6 +49,9 @@ const [{ createApp }, { pool, query }, { hashPassword }] = await Promise.all([
 let app, origin, databaseCreated, admin;
 const state = {};
 const PASSWORD = 'account-pass-1';
+const GENERIC_REGISTER = {
+  message: 'If that mobile number and email are available, an account has been created. Sign in with your mobile number or email to continue.'
+};
 
 async function createSchema() {
   const bootstrap = await mysql.createConnection({
@@ -144,57 +152,77 @@ describe('Booking popup sign up (spec 0009)', () => {
     assert.equal(await count(), start, 'no partial account on validation failure');
   });
 
-  it('AC-3/AC-6: a create makes one active customer with a generated username, a live session, and no contact rows', async () => {
+  it('AC-3/AC-6: a create makes one active customer with a generated username, a live session after sign in, and no contact rows', async () => {
+    // AUD-032: a genuine create gets the generic 201 with no token or user,
+    // exactly like a duplicate. Sign in mints the session.
     const created = await register(account('  +91 98765 11111  ', { name: '  Asha Rao  ', email: '  Asha@Example.COM ' }));
-    assert.match(created.user.username, /^customer_[0-9a-f]{32}$/);
-    assert.equal(created.user.displayName, 'Asha Rao');
-    assert.equal(created.user.role, 'customer');
-    assert.equal(created.user.phone, '+91 98765 11111');
+    assert.deepEqual(created, GENERIC_REGISTER, 'a genuine create gets only the generic message');
+    const signedIn = await signIn({ role: 'customer', identifier: '+91 98765 11111', password: PASSWORD });
+    assert.match(signedIn.user.username, /^customer_[0-9a-f]{32}$/);
+    assert.equal(signedIn.user.displayName, 'Asha Rao');
+    assert.equal(signedIn.user.role, 'customer');
+    assert.equal(signedIn.user.phone, '+91 98765 11111');
 
-    const [row] = await query('SELECT login_mobile, login_email, is_active FROM users WHERE id = ?', [created.user.id]);
+    const [row] = await query('SELECT login_mobile, login_email, is_active FROM users WHERE id = ?', [signedIn.user.id]);
     assert.equal(row.login_mobile, '919876511111');
     assert.equal(row.login_email, 'asha@example.com');
     assert.equal(row.is_active, 1);
 
-    assert.equal((await json('/auth/me', 200, { token: created.token })).user.id, created.user.id);
-    assert.deepEqual((await json('/customer/trip-contacts', 200, { token: created.token })).contacts, []);
-    assert.equal((await query('SELECT COUNT(*) AS count FROM service_requests WHERE customer_id = ?', [created.user.id]))[0].count, 0);
+    assert.equal((await json('/auth/me', 200, { token: signedIn.token })).user.id, signedIn.user.id);
+    assert.deepEqual((await json('/customer/trip-contacts', 200, { token: signedIn.token })).contacts, []);
+    assert.equal((await query('SELECT COUNT(*) AS count FROM service_requests WHERE customer_id = ?', [signedIn.user.id]))[0].count, 0);
 
-    // A second create for the same mobile, in another format, is a field error and creates nothing.
-    const twice = await register(account('+919876511111'), 409);
-    assert.ok(twice.details.mobile);
-    const emailTwice = await register(account('+91 90000 55555', { email: 'ASHA@example.com' }), 409);
-    assert.ok(emailTwice.details.email);
+    // A second create for the same mobile, in another format, is
+    // indistinguishable from the genuine create (AUD-032) and makes nothing.
+    const twice = await register(account('+919876511111'));
+    assert.deepEqual(twice, created, 'duplicate mobile gets the genuine generic response');
+    const emailTwice = await register(account('+91 90000 55555', { email: 'ASHA@example.com' }));
+    assert.deepEqual(emailTwice, created, 'duplicate email gets the same generic response');
     assert.equal((await query("SELECT COUNT(*) AS count FROM users WHERE role = 'customer'"))[0].count, 3);
+
+    // The duplicate answer carries no session cookie either.
+    const dupResponse = await fetch(`${origin}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(account('+919876511111'))
+    });
+    assert.equal(dupResponse.status, 201);
+    assert.equal(dupResponse.headers.get('set-cookie'), null, 'duplicate registration sets no session cookie');
+    assert.deepEqual(await dupResponse.json(), GENERIC_REGISTER);
   });
 
   it('AC-5: a legacy username or a profile contact is not silently merged', async () => {
-    // A mobile like legacy username reserves that key.
-    const clash = await register(account('90000 12345'), 409);
-    assert.ok(clash.details.mobile);
+    // A mobile like legacy username reserves that key (generic 201, AUD-032).
+    const clash = await register(account('90000 12345'));
+    assert.deepEqual(clash, GENERIC_REGISTER, 'reserved mobile gets the generic response');
     assert.equal((await query("SELECT COUNT(*) AS count FROM users WHERE display_name = 'New Customer' AND login_mobile IS NOT NULL"))[0].count, 0);
 
-    // A profile phone on an existing account does not reserve it.
+    // A profile phone on an existing account does not reserve it: the new
+    // account registers generically and signs in.
     const allowed = await register(account('90000 00001', { email: 'fresh@example.com' }));
-    assert.equal(allowed.user.role, 'customer');
+    assert.deepEqual(allowed, GENERIC_REGISTER);
+    const allowedSignIn = await signIn({ role: 'customer', identifier: 'fresh@example.com', password: PASSWORD });
+    assert.equal(allowedSignIn.user.role, 'customer');
   });
 
   it('AC-4: sign in resolves mobile, email, or username and fails generically otherwise', async () => {
     const created = await register(account('+91 98765 22222', { name: 'Ravi', email: 'ravi@example.com' }));
+    assert.deepEqual(created, GENERIC_REGISTER);
+    const createdSignIn = await signIn({ role: 'customer', identifier: '+91 98765 22222', password: PASSWORD });
 
     for (const identifier of ['+91 98765 22222', '+919876522222', '+91-98765-22222', 'ravi@example.com', 'RAVI@Example.com ']) {
       const signed = await signIn({ role: 'customer', identifier, password: PASSWORD });
-      assert.equal(signed.user.id, created.user.id, `${identifier} resolves to the created account`);
+      assert.equal(signed.user.id, createdSignIn.user.id, `${identifier} resolves to the created account`);
     }
     assert.equal(
       (await signIn({ role: 'customer', identifier: 'customer', password: 'customer123' })).user.username,
       'customer',
       'legacy username sign in keeps working'
     );
-    const roleMismatch = await json('/auth/login', 403, {
+    const roleMismatch = await json('/auth/login', 401, {
       method: 'POST', body: { role: 'employee', username: 'admin', password: 'admin123' }
     });
-    assert.match(roleMismatch.error, /admin/, 'staff tabs stay on username and role checks');
+    assert.equal(roleMismatch.error, 'Invalid username or password.', 'wrong role gets the generic credential error (AUD-032)');
 
     const missing = await signIn({ role: 'customer', identifier: 'nobody-here', password: PASSWORD }, 401);
     assert.equal(missing.error, 'Invalid username or password.');
@@ -215,8 +243,10 @@ describe('Booking popup sign up (spec 0009)', () => {
   });
 
   it('AC-3/AC-7: the new account sees only its own session and contacts', async () => {
-    const first = await register(account('+91 98765 33333', { name: 'First' }));
-    const second = await register(account('+91 98765 44444', { name: 'Second' }));
+    assert.deepEqual(await register(account('+91 98765 33333', { name: 'First' })), GENERIC_REGISTER);
+    assert.deepEqual(await register(account('+91 98765 44444', { name: 'Second' })), GENERIC_REGISTER);
+    const first = await signIn({ role: 'customer', identifier: '+91 98765 33333', password: PASSWORD });
+    const second = await signIn({ role: 'customer', identifier: '+91 98765 44444', password: PASSWORD });
     const contact = { id: randomUUID(), name: 'Shared contact', phone: '98765 99999', city: 'Hyderabad' };
 
     await json('/customer/trip-contacts', 201, {
@@ -230,6 +260,19 @@ describe('Booking popup sign up (spec 0009)', () => {
 
     // Chaos guard: the first session still resolves to the first account only.
     assert.equal((await json('/auth/me', 200, { token: first.token })).user.id, first.user.id);
+  });
+
+  it('scope 13: registration accepts a valid mobile with no verification token while OTP is enabled', async () => {
+    // This suite imports the app with OTP_ENABLED=true (see the env above).
+    const created = await register(account('+91 98765 66666', { name: 'No Token' }));
+    assert.deepEqual(created, GENERIC_REGISTER, 'no-token signup is accepted');
+    const signedIn = await signIn({ role: 'customer', identifier: '+91 98765 66666', password: PASSWORD });
+    const [row] = await query('SELECT phone_verified FROM users WHERE id = ?', [signedIn.user.id]);
+    assert.equal(Number(row.phone_verified), 0, 'no token means the mobile stays unverified');
+
+    // The mobile itself is still required and validated.
+    assert.ok((await register(account('1234567890'), 400)).details.mobile, 'invalid mobile still rejected');
+    assert.ok((await register(account(''), 400)).details.mobile, 'blank mobile still rejected');
   });
 
   it('AC-4: an admin page cannot mint an identifier sign in for staff accounts', async () => {

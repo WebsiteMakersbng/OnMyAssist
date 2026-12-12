@@ -1,3 +1,4 @@
+import { t, useLocale } from '../../i18n.js';
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -17,6 +18,7 @@ const icon = L.icon({
 });
 
 export default function PickupMap({ token, point, center, onPoint }) {
+  useLocale();
   const container = useRef(null);
   const map = useRef(null);
   const marker = useRef(null);
@@ -59,18 +61,18 @@ export default function PickupMap({ token, point, center, onPoint }) {
     } else if (marker.current) {
       marker.current.setLatLng(point);
     } else {
-      marker.current = L.marker(point, { draggable: true, icon, title: 'Candidate pickup pin', alt: 'Candidate pickup pin' })
+      marker.current = L.marker(point, { draggable: true, icon, title: t('pickup.candidatePin'), alt: t('pickup.candidatePin') })
         .on('dragend', ({ target }) => onPoint(target.getLatLng().wrap()))
         .addTo(map.current);
     }
   }, [point, onPoint]);
 
   return failed
-    ? <p className="alert" role="status">The map could not load. You can search or enter coordinates below.</p>
+    ? <p className="alert" role="status">{t('pickup.mapLoadFailed')}</p>
     : (
       <>
-        <p className="hint">Tap the map or drag the pin to the spot where your driver should meet you.</p>
-        <div className="pickup-map" ref={container} role="region" aria-label="Pickup map" />
+        <p className="hint">{t('pickup.mapHint')}</p>
+        <div className="pickup-map" ref={container} role="region" aria-label={t('pickup.mapLabel')} />
       </>
     );
 }

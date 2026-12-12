@@ -59,6 +59,26 @@ export function vehicleOptionsFromRow(row) {
   ]));
 }
 
+export function tripCategoriesFromRow(row) {
+  return storedSettings(row).tripArea.choices;
+}
+
+function tripCategoryImageUrl(row, id, imageId, admin) {
+  if (imageId) return `/api/${admin ? 'admin/' : ''}services/${row.id}/trip-category-images/${imageId}`;
+  return catalog.tripArea.some(([builtIn]) => builtIn === id) ? `/images/trip-category/outline/${id}.png` : null;
+}
+
+export function serializeTripArea(row, admin = false) {
+  const { defaultId, choices } = storedSettings(row).tripArea;
+  return {
+    defaultId,
+    choices: choices.filter(({ visible }) => admin || visible).map(({ id, label, description, ratePerKmPaise, visible, imageId }) => ({
+      id, label, description, ratePerKmPaise, ...(admin && { visible }),
+      imageUrl: tripCategoryImageUrl(row, id, imageId, admin)
+    }))
+  };
+}
+
 export function serializeVehicleOptions(row, admin = false) {
   const options = vehicleOptionsFromRow(row);
   const prefix = admin ? '/api/admin/services' : '/api/services';
@@ -87,16 +107,17 @@ export function driverBookingMode(row) {
 export function driverBookingSettingsFromRow(row, admin = false) {
   const settings = storedSettings(row);
   const revision = row.driver_booking_revision;
-  if (admin) return { ...settings, revision, vehicleOptions: serializeVehicleOptions(row, true) };
+  if (admin) return {
+    ...settings,
+    tripArea: serializeTripArea(row, true),
+    revision,
+    vehicleOptions: serializeVehicleOptions(row, true)
+  };
 
   return {
-    ...Object.fromEntries(groups.map((group) => [group, {
+    ...Object.fromEntries(groups.map((group) => [group, group === 'tripArea' ? serializeTripArea(row) : {
       defaultId: settings[group].defaultId,
-      choices: settings[group].choices.filter(({ visible }) => visible).map(({ id, label, description, ratePerKmPaise }) => ({
-        id,
-        label,
-        ...(group === 'tripArea' && { description, ratePerKmPaise })
-      }))
+      choices: settings[group].choices.filter(({ visible }) => visible).map(({ id, label }) => ({ id, label }))
     }])),
     mapPickup: settings.mapPickup,
     revision
@@ -117,10 +138,18 @@ export function validateDriverBookingSettings(raw, { requirePricing = false } = 
   for (const group of groups) {
     const key = `driverBookingSettings.${group}`;
     const { defaultId, choices } = raw?.[group] ?? {};
-    const ids = new Set(catalog[group].map(([id]) => id));
-    if (!Array.isArray(choices) || choices.length !== ids.size ||
-        !choices.every((choice) => ids.delete(choice?.id))) {
-      errors[key] = 'Keep every built in choice exactly once.';
+    const builtIns = new Set(catalog[group].map(([id]) => id));
+    const ids = new Set();
+    if (!Array.isArray(choices) || !choices.every((choice) => {
+      const id = choice?.id;
+      if (ids.has(id) || (!builtIns.has(id) &&
+        !(group === 'tripArea' && typeof id === 'string' && /^custom_[a-z0-9_]{1,50}$/.test(id)))) return false;
+      ids.add(id);
+      return true;
+    }) || [...builtIns].some((id) => !ids.has(id))) {
+      errors[key] = group === 'tripArea'
+        ? 'Keep every built-in category and use a unique ID for each added category.'
+        : 'Keep every built in choice exactly once.';
       continue;
     }
 
@@ -134,12 +163,13 @@ export function validateDriverBookingSettings(raw, { requirePricing = false } = 
       normalized.forEach((choice, index) => {
         const { description, ratePerKmPaise } = choices[index];
         const path = `${key}.${choice.id}`;
-        if (description != null || requirePricing) {
+        const needsPricing = requirePricing || !builtIns.has(choice.id);
+        if (description != null || needsPricing) {
           if (typeof description !== 'string' || !description.trim() || Array.from(description.trim()).length > 240) {
             errors[`${path}.description`] = 'Enter a description of 1 to 240 characters.';
           } else choice.description = description.trim();
         }
-        if (ratePerKmPaise != null || requirePricing) {
+        if (ratePerKmPaise != null || needsPricing) {
           if (!Number.isInteger(ratePerKmPaise) || ratePerKmPaise < 1 || ratePerKmPaise > 1_000_000_000) {
             errors[`${path}.ratePerKmPaise`] = 'Enter a rate from ₹0.01 to ₹1,00,00,000 per km.';
           } else if (rates.has(ratePerKmPaise)) {
@@ -196,10 +226,7 @@ export function validateDriverBooking(settings, booking) {
   const choices = {};
   for (const group of groups) {
     const choice = settings[group].choices.find(({ id }) => id === booking.choices?.[group]);
-    if (choice?.id === 'favorite' && group === 'driverPreference') {
-      // Favorite eligibility is supplied by the Driver preference feature.
-      errors['driverBooking.driverPreference'] = 'Favorite drivers are currently unavailable. Choose the on demand option.';
-    } else if (choice) choices[group] = { id: choice.id, label: choice.label };
+    if (choice) choices[group] = { id: choice.id, label: choice.label };
     else errors[`driverBooking.${group}`] = 'Select an available choice.';
   }
   if (Object.keys(booking.choices ?? {}).some((group) => !Object.hasOwn(catalog, group))) {
@@ -216,11 +243,23 @@ export function validateDriverBooking(settings, booking) {
     errors['driverBooking.pickupPin'] = 'Confirm valid pickup coordinates.';
   }
 
+  // Favourite-driver preference (AUD-045): the chosen employee id rides
+  // in the snapshot. checkBooking validates it against the customer's
+  // favourites list (and employee eligibility) with database access.
+  const favoriteEmployeeId = choices.driverPreference?.id === 'favorite'
+    && Number.isInteger(Number(booking.favoriteEmployeeId)) && Number(booking.favoriteEmployeeId) > 0
+    ? Number(booking.favoriteEmployeeId)
+    : null;
+  if (choices.driverPreference?.id === 'favorite' && favoriteEmployeeId == null) {
+    errors['driverBooking.favoriteEmployeeId'] = 'Choose one of your favourite drivers.';
+  }
+
   return {
     errors,
     snapshot: {
       revision: settings.revision,
       choices,
+      ...(favoriteEmployeeId != null && { favoriteEmployeeId }),
       ...(pin && { pickupPin: { lat: pin.lat, lng: pin.lng } })
     }
   };

@@ -1,25 +1,26 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight } from '../components/Icons.jsx';
+import { t, useLocale } from '../i18n.js';
 
 export default function NotFoundPage() {
+  useLocale();
   return (
     <div className="page">
       <div className="shell">
         <header className="page-head">
-          <h1>This page does not exist.</h1>
+          <h1>{t('notfound.title')}</h1>
           <p>
-            The link is old, or the address has a typo. The site has four pages, so the one
-            you want is one click away.
+            {t('notfound.text')}
           </p>
         </header>
         <div className="band" style={{ borderTop: 'none' }}>
           <div className="hero__actions">
             <Link to="/" className="btn">
-              Back to home
+              {t('notfound.backHome')}
               <ArrowRight />
             </Link>
             <Link to="/services" className="text-link">
-              See services
+              {t('notfound.seeServices')}
               <ArrowRight size={14} />
             </Link>
           </div>

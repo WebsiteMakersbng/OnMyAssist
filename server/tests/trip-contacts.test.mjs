@@ -445,6 +445,79 @@ describe('Booking sign in and saved trip contacts (spec 0008)', () => {
     assert.ok(legacyEmpty.details.contact_phone);
   });
 
+  it('AC-5 guest (spec 0013): public check uses modern rider rules without demanding legacy contact_phone, and submission still needs auth', async () => {
+    const service = await driverAssist();
+    const vehicle = {
+      revision: service.driverVehicleOptions.revision,
+      carTypeId: 'hatchback',
+      transmissionId: 'manual',
+      reviewedRateAmount: service.rateAmount
+    };
+    const modernSelf = {
+      serviceId: service.id,
+      quantity: 2,
+      answers: {},
+      vehicle,
+      rider: { kind: 'self' }
+    };
+
+    // Guest Plan-shaped check: future trip and area errors plus the Details
+    // self phone, but never the legacy contact_phone the modern form drops.
+    const planCheck = await json('/booking/check', 400, { method: 'POST', body: modernSelf });
+    assert.ok(planCheck.details.pickup_address);
+    assert.ok(planCheck.details.areaId);
+    assert.ok(planCheck.details.selfPhone);
+    assert.equal(Object.hasOwn(planCheck.details, 'contact_phone'), false);
+
+    // A complete guest contact check passes publicly; nothing is saved.
+    const contactChecked = await json('/booking/check', 200, {
+      method: 'POST',
+      body: {
+        ...modernSelf,
+        areaId,
+        answers: { pickup_address: 'Fixture Pickup' },
+        rider: { kind: 'contact', name: 'Ravi', phone: '98765 43210', city: 'Hyderabad' }
+      }
+    });
+    assert.equal(contactChecked.ok, true);
+
+    // A complete guest self check still requires a phone (Details owns it).
+    const selfCheck = await json('/booking/check', 400, {
+      method: 'POST',
+      body: { ...modernSelf, areaId, answers: { pickup_address: 'Fixture Pickup' } }
+    });
+    assert.ok(selfCheck.details.selfPhone);
+    assert.equal(Object.hasOwn(selfCheck.details, 'contact_phone'), false);
+
+    // The public route still refuses a guest selfPhone without a session.
+    await json('/booking/check', 401, {
+      method: 'POST',
+      body: { ...modernSelf, areaId, answers: { pickup_address: 'Fixture Pickup' }, selfPhone: '9876543210' }
+    });
+
+    // Legacy callers that send answers.contact_phone keep the old validation.
+    const legacyCheck = await json('/booking/check', 400, {
+      method: 'POST',
+      body: {
+        ...modernSelf,
+        areaId,
+        answers: { pickup_address: 'Fixture Pickup', contact_phone: '' }
+      }
+    });
+    assert.ok(legacyCheck.details.contact_phone);
+
+    // No booking is created without auth, whatever the check returned.
+    await json('/customer/requests', 401, {
+      method: 'POST',
+      body: {
+        ...modernSelf,
+        areaId,
+        answers: { pickup_address: 'Fixture Pickup' },
+        rider: { kind: 'contact', name: 'Ravi', phone: '98765 43210', city: 'Hyderabad' }
+      }
+    });
+  });
+
   it('AC-2/AC-5/AC-6: structured mode uses current server phone, hides backup from active driver, and retries sent submissions', async () => {
     const adminService = (await json('/admin/services', 200, { token: admin })).services[0];
     const rates = { in_city: 100, mini_outstation: 200, outstation: 300 };
@@ -531,6 +604,34 @@ describe('Booking sign in and saved trip contacts (spec 0008)', () => {
       // Check before Review (no quote/paymentMethod) works authenticated with account phone.
       const checked = await json('/booking/check', 200, {
         method: 'POST', body: baseStructured('for_me'), token: customer, account: state.customerId
+      });
+
+      // Guest structured checks (spec 0013): a complete contact check passes
+      // publicly, a Plan-shaped self check reports future errors without
+      // legacy contact_phone, and submission still needs auth.
+      const guestContact = await json('/booking/check', 200, {
+        method: 'POST',
+        body: baseStructured('add_contact', { name: 'Meera', phone: '98765 00000', city: 'Hyderabad' })
+      });
+      assert.equal(guestContact.ok, true);
+      const guestPlan = baseStructured('for_me');
+      delete guestPlan.areaId;
+      guestPlan.driverBooking.trip.pickupAddress = '';
+      guestPlan.driverBooking.trip.destination = '';
+      const guestPlanCheck = await json('/booking/check', 400, { method: 'POST', body: guestPlan });
+      assert.ok(guestPlanCheck.details['driverBooking.trip.pickupAddress']);
+      assert.ok(guestPlanCheck.details['driverBooking.trip.destination']);
+      assert.ok(guestPlanCheck.details.areaId);
+      assert.ok(guestPlanCheck.details.selfPhone);
+      assert.equal(Object.hasOwn(guestPlanCheck.details, 'contact_phone'), false);
+      await json('/customer/requests', 401, {
+        method: 'POST',
+        body: {
+          ...baseStructured('add_contact', { name: 'Meera', phone: '98765 00000', city: 'Hyderabad' }),
+          submissionId: randomUUID(),
+          quote: checked.quote,
+          paymentMethod: 'offline'
+        }
       });
 
       // Account phone updated on server after Review is used at first submission.

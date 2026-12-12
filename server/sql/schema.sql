@@ -49,11 +49,82 @@ CREATE TABLE IF NOT EXISTS users (
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   login_mobile VARCHAR(20) NULL,
   login_email VARCHAR(190) NULL,
+  email VARCHAR(190) NULL,
+  session_version INT UNSIGNED NOT NULL DEFAULT 1,
+  must_change_password TINYINT(1) NOT NULL DEFAULT 0,
+  phone_verified TINYINT(1) NOT NULL DEFAULT 0,
+  notify_prefs JSON NULL,
+  licence_number VARCHAR(64) NULL,
+  verification_status ENUM('pending', 'verified', 'rejected') NOT NULL DEFAULT 'pending',
+  verified_at DATETIME(6) NULL,
+  admin_role ENUM('super', 'dispatch', 'finance', 'readonly') NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uniq_users_username (username),
   UNIQUE KEY uniq_users_login_mobile (login_mobile),
-  UNIQUE KEY uniq_users_login_email (login_email)
+  UNIQUE KEY uniq_users_login_email (login_email),
+  UNIQUE KEY uniq_users_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  session_version INT UNSIGNED NOT NULL DEFAULT 1,
+  created_at DATETIME(6) NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  PRIMARY KEY (token_hash),
+  KEY idx_sessions_user_created (user_id, created_at),
+  KEY idx_sessions_expires (expires_at),
+  CONSTRAINT fk_sessions_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS password_resets (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id INT UNSIGNED NOT NULL,
+  token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  used_at DATETIME(6) NULL,
+  created_at DATETIME(6) NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uniq_password_resets_token (token_hash),
+  KEY idx_password_resets_user (user_id, expires_at),
+  CONSTRAINT fk_password_resets_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS phone_otps (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  mobile VARCHAR(20) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  code_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  attempts INT UNSIGNED NOT NULL DEFAULT 0,
+  consumed_at DATETIME(6) NULL,
+  verified_token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  verified_expires_at DATETIME(6) NULL,
+  created_at DATETIME(6) NOT NULL,
+  PRIMARY KEY (id),
+  KEY idx_phone_otps_mobile_created (mobile, created_at),
+  KEY idx_phone_otps_verified (verified_token_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id INT UNSIGNED NULL,
+  request_id INT UNSIGNED NULL,
+  type VARCHAR(64) NOT NULL,
+  channel VARCHAR(32) NOT NULL DEFAULT 'email',
+  destination VARCHAR(190) NULL,
+  subject VARCHAR(255) NULL,
+  body TEXT NULL,
+  status ENUM('queued', 'sent', 'failed', 'skipped') NOT NULL DEFAULT 'queued',
+  error VARCHAR(255) NULL,
+  attempts INT UNSIGNED NOT NULL DEFAULT 0,
+  created_at DATETIME(6) NOT NULL,
+  sent_at DATETIME(6) NULL,
+  PRIMARY KEY (id),
+  KEY idx_notifications_status_created (status, created_at, id),
+  KEY idx_notifications_user_created (user_id, created_at),
+  KEY idx_notifications_request_type (request_id, type),
+  CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS customer_trip_contacts (
@@ -80,11 +151,12 @@ CREATE TABLE IF NOT EXISTS customer_trip_contact_removals (
 CREATE TABLE IF NOT EXISTS enquiries (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
   name VARCHAR(120) NOT NULL,
-  email VARCHAR(190) NOT NULL,
+  email VARCHAR(190) NULL,
   phone VARCHAR(32) NULL,
   service_slug VARCHAR(64) NULL,
-  message TEXT NOT NULL,
+  message TEXT NULL,
   status ENUM('new', 'contacted', 'closed') NOT NULL DEFAULT 'new',
+  contacted_at TIMESTAMP NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_enquiries_created (created_at)
@@ -124,6 +196,9 @@ CREATE TABLE IF NOT EXISTS service_requests (
   refund_audit JSON NULL,
   staff_refund_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
   cancelled_by INT UNSIGNED NULL,
+  trip_otp_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  trip_otp_code VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  trip_otp_expires_at DATETIME(6) NULL,
   area_id INT UNSIGNED NULL,
   assigned_employee_id INT UNSIGNED NULL,
   status ENUM('new', 'assigned', 'accepted', 'in_progress', 'completed', 'cancelled') NOT NULL DEFAULT 'new',
@@ -176,10 +251,15 @@ CREATE TABLE IF NOT EXISTS request_assignments (
   status ENUM('pending', 'accepted', 'declined', 'cancelled') NOT NULL DEFAULT 'pending',
   note VARCHAR(255) NULL,
   assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at DATETIME(6) NULL,
+  arrived_at DATETIME(6) NULL,
+  started_at DATETIME(6) NULL,
+  completed_at DATETIME(6) NULL,
   responded_at TIMESTAMP NULL,
   PRIMARY KEY (id),
   KEY idx_assignments_employee (employee_id, status),
   KEY idx_assignments_request (request_id),
+  KEY idx_assignments_expires (status, expires_at),
   CONSTRAINT fk_assignments_request FOREIGN KEY (request_id) REFERENCES service_requests (id) ON DELETE CASCADE,
   CONSTRAINT fk_assignments_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -199,8 +279,150 @@ CREATE TABLE IF NOT EXISTS employee_payouts (
   employee_id INT UNSIGNED NOT NULL,
   recorded_by INT UNSIGNED NOT NULL,
   amount DECIMAL(12,2) NOT NULL,
+  override_reason VARCHAR(255) NULL,
+  payment_method VARCHAR(32) NULL,
+  payment_reference VARCHAR(120) NULL,
+  voided_at DATETIME(6) NULL,
+  void_reason VARCHAR(255) NULL,
   paid_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (request_id) REFERENCES service_requests(id),
   FOREIGN KEY (employee_id) REFERENCES users(id),
   FOREIGN KEY (recorded_by) REFERENCES users(id)
 ) ENGINE=InnoDB;
+
+-- Batch 6 (AUD-019): append-only admin audit trail. Actor name/role are
+-- snapshotted so history survives renames; no FK on the actor so system
+-- rows (actor null) and departed staff still leave a readable trail.
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  actor_id INT UNSIGNED NULL,
+  actor_name VARCHAR(120) NULL,
+  actor_role VARCHAR(32) NULL,
+  action VARCHAR(64) NOT NULL,
+  entity_type VARCHAR(64) NOT NULL,
+  entity_id INT UNSIGNED NULL,
+  detail JSON NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_audit_created (created_at, id),
+  KEY idx_audit_actor (actor_id, created_at),
+  KEY idx_audit_entity (entity_type, entity_id),
+  KEY idx_audit_action (action, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Batch 6 (AUD-042): dispute/issue flags on a booking, reported by the
+-- customer, the assigned driver, or admin, with a resolution note.
+CREATE TABLE IF NOT EXISTS request_issues (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  request_id INT UNSIGNED NOT NULL,
+  reporter_id INT UNSIGNED NULL,
+  reporter_role ENUM('customer', 'employee', 'admin') NOT NULL,
+  category ENUM('complaint', 'no_show', 'late', 'unsafe', 'payment', 'other') NOT NULL,
+  detail TEXT NOT NULL,
+  status ENUM('open', 'resolved') NOT NULL DEFAULT 'open',
+  resolution_note VARCHAR(2000) NULL,
+  resolved_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  resolved_at TIMESTAMP NULL,
+  PRIMARY KEY (id),
+  KEY idx_issues_status_created (status, created_at, id),
+  KEY idx_issues_request (request_id),
+  CONSTRAINT fk_issues_request FOREIGN KEY (request_id) REFERENCES service_requests (id) ON DELETE CASCADE,
+  CONSTRAINT fk_issues_reporter FOREIGN KEY (reporter_id) REFERENCES users (id) ON DELETE CASCADE,
+  CONSTRAINT fk_issues_resolved_by FOREIGN KEY (resolved_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Batch 7 (AUD-040): internal staff notes thread on a booking. The author
+-- name is snapshotted (no FK on the author) so the thread stays readable
+-- after renames or departures, like the audit trail.
+CREATE TABLE IF NOT EXISTS request_notes (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  request_id INT UNSIGNED NOT NULL,
+  author_id INT UNSIGNED NULL,
+  author_name VARCHAR(120) NULL,
+  body TEXT NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_request_notes_request (request_id, created_at, id),
+  CONSTRAINT fk_request_notes_request FOREIGN KEY (request_id) REFERENCES service_requests (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Batch 9 (AUD-044): customer rating per completed trip. One rating per
+-- booking (request_id UNIQUE); the author may update it via PUT.
+CREATE TABLE IF NOT EXISTS ratings (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  request_id INT UNSIGNED NOT NULL,
+  customer_id INT UNSIGNED NOT NULL,
+  employee_id INT UNSIGNED NOT NULL,
+  stars TINYINT UNSIGNED NOT NULL,
+  tags JSON NULL,
+  note VARCHAR(500) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uniq_ratings_request (request_id),
+  KEY idx_ratings_employee (employee_id, created_at),
+  CONSTRAINT fk_ratings_request FOREIGN KEY (request_id) REFERENCES service_requests (id) ON DELETE CASCADE,
+  CONSTRAINT fk_ratings_customer FOREIGN KEY (customer_id) REFERENCES users (id) ON DELETE CASCADE,
+  CONSTRAINT fk_ratings_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Batch 9 (AUD-045): a customer's saved favourite drivers.
+CREATE TABLE IF NOT EXISTS customer_favourites (
+  customer_id INT UNSIGNED NOT NULL,
+  employee_id INT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (customer_id, employee_id),
+  KEY idx_favourites_employee (employee_id),
+  CONSTRAINT fk_favourites_customer FOREIGN KEY (customer_id) REFERENCES users (id) ON DELETE CASCADE,
+  CONSTRAINT fk_favourites_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Batch 8 (AUD-011): weekly availability windows for drivers. Weekday
+-- 0-6 (0 = Sunday, Hyderabad wall time); area_id NULL means every area.
+CREATE TABLE IF NOT EXISTS employee_availability_windows (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  employee_id INT UNSIGNED NOT NULL,
+  weekday TINYINT UNSIGNED NOT NULL,
+  start_time TIME NOT NULL,
+  end_time TIME NOT NULL,
+  area_id INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_avail_windows_employee (employee_id, weekday),
+  CONSTRAINT fk_avail_windows_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE CASCADE,
+  CONSTRAINT fk_avail_windows_area FOREIGN KEY (area_id) REFERENCES areas (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Batch 8 (AUD-075): Web Push subscriptions per driver device.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  employee_id INT UNSIGNED NOT NULL,
+  endpoint VARCHAR(512) NOT NULL,
+  p256dh VARCHAR(255) NOT NULL,
+  auth VARCHAR(255) NOT NULL,
+  user_agent VARCHAR(255) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uniq_push_endpoint (endpoint),
+  KEY idx_push_employee (employee_id),
+  CONSTRAINT fk_push_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- AUD-051 remainder: latest driver location ping per booking, written
+-- only by the assigned driver while the job is accepted/in-progress
+-- and read only by the booking owner in that same window.
+CREATE TABLE IF NOT EXISTS request_locations (
+  request_id INT UNSIGNED NOT NULL,
+  employee_id INT UNSIGNED NOT NULL,
+  lat DECIMAL(10,7) NOT NULL,
+  lng DECIMAL(10,7) NOT NULL,
+  accuracy_m DECIMAL(12,2) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (request_id),
+  KEY idx_request_locations_employee (employee_id),
+  CONSTRAINT fk_request_locations_request FOREIGN KEY (request_id) REFERENCES service_requests (id) ON DELETE CASCADE,
+  CONSTRAINT fk_request_locations_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
