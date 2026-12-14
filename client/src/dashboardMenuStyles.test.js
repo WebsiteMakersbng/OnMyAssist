@@ -39,6 +39,13 @@ describe('mobile dashboard menu drawer', () => {
     expect(closed).not.toContain('grid-column');
   });
 
+  it('uses the dark sidebar surface so light nav text stays readable', () => {
+    expect(drawer).toContain('background-color: #0c1f3d');
+    expect(drawer).toContain('linear-gradient(180deg, #122a4f 0%, #0a1a33 72%)');
+    expect(drawer).not.toContain('background: var(--bg)');
+    expect(drawer).toContain('border-right: 1px solid rgba(255, 255, 255, 0.14)');
+  });
+
   it('disables the slide under reduced motion', () => {
     const reducedStart = mobile.indexOf('@media (prefers-reduced-motion: reduce)');
     expect(reducedStart).toBeGreaterThan(-1);

@@ -575,8 +575,12 @@
     height: 100dvh;
     overflow-y: auto;
     padding: 20px 12px 16px;
-    border-right: 1px solid var(--line);
-    background: var(--bg);
+    border-right: 1px solid rgba(255, 255, 255, 0.14);
+    background-color: #0c1f3d;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='248' height='128' viewBox='0 0 248 128' preserveAspectRatio='none'%3E%3Cpath d='M0 128 L0 84 L42 48 L80 82 L128 34 L172 76 L206 54 L248 92 L248 128 Z' fill='%231b3a63'/%3E%3Cpath d='M0 128 L0 104 L56 72 L104 106 L150 68 L196 102 L248 82 L248 128 Z' fill='%230d2140'/%3E%3C/svg%3E"), linear-gradient(180deg, #122a4f 0%, #0a1a33 72%);
+    background-repeat: no-repeat;
+    background-position: bottom left, 0 0;
+    background-size: 100% 128px, 100% 100%;
     box-shadow: var(--shadow-lg);
     transform: translateX(0);
     visibility: visible;
