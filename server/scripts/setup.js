@@ -14,8 +14,8 @@ import { inTransaction } from '../src/requests.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 // Known demo passwords seed only outside production with DEMO_SEED=true.
-// Seeded accounts (demo users/employees and a generated admin password) are
-// flagged must_change_password so first sign-in forces a rotation (AUD-001).
+// Demo accounts sign in straight to their dashboard (owner demo decision).
+// A generated admin password (non-demo path) still forces a rotation (AUD-001).
 const demoSeed = demoSeedEnabled(process.env);
 if (process.env.DEMO_SEED === 'true' && process.env.NODE_ENV === 'production') {
   console.error('WARNING: DEMO_SEED=true is ignored in production; demo accounts with known passwords will not be seeded.');
@@ -748,7 +748,7 @@ async function migrateStaff() {
       await inTransaction(async (db) => {
         const [result] = await db.execute(
           `INSERT INTO users (username, password_hash, role, display_name, phone, area_id, login_mobile, must_change_password)
-           VALUES (?, ?, 'employee', ?, ?, ?, ?, 1)`,
+           VALUES (?, ?, 'employee', ?, ?, ?, ?, 0)`,
           [employee.username, passwordHash, employee.displayName, employee.phone, area?.id ?? null, employee.loginMobile]
         );
         await db.execute('INSERT INTO employee_services (employee_id, service_id) VALUES (?, ?)',
@@ -756,7 +756,7 @@ async function migrateStaff() {
       });
       console.log(`Seeded employee ${employee.username}`);
     } else if (employee.username === 'employee' && existing.area_id == null) {
-      await pool.execute('UPDATE users SET password_hash = ?, phone = ?, area_id = ?, must_change_password = 1 WHERE id = ?', [
+      await pool.execute('UPDATE users SET password_hash = ?, phone = ?, area_id = ?, must_change_password = 0 WHERE id = ?', [
         await hashPassword(employee.password),
         employee.phone,
         area?.id ?? null,
@@ -909,7 +909,7 @@ async function seedUsers() {
       const passwordHash = await hashPassword(user.password);
       await pool.execute(
         `INSERT INTO users (username, password_hash, role, display_name, must_change_password, admin_role)
-         VALUES (?, ?, ?, ?, 1, ?)`,
+         VALUES (?, ?, ?, ?, 0, ?)`,
         [user.username, passwordHash, user.role, user.displayName, user.role === 'admin' ? 'super' : null]
       );
     }
