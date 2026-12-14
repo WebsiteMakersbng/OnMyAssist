@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink } from 'react-router-dom';
-import { Alert, ArrowRight, Briefcase, Calendar, Cash, IdCard, Inbox, PaymentCard, Pin, Shield, Users } from '../components/Icons.jsx';
+import { Alert, ArrowRight, Briefcase, Calendar, Car, Cash, IdCard, Inbox, Mail, PaymentCard, Pin, Shield, Sliders, User, Users } from '../components/Icons.jsx';
 import { api } from '../api.js';
 import AdminOverview from './admin/AdminOverview.jsx';
 import AreasPanel from './admin/AreasPanel.jsx';
@@ -8,6 +8,7 @@ import AuditLogPanel from './admin/AuditLogPanel.jsx';
 import CustomersPanel from './admin/CustomersPanel.jsx';
 import EmployeesPanel from './admin/EmployeesPanel.jsx';
 import EnquiriesPanel from './admin/EnquiriesPanel.jsx';
+import HiringPanel from './admin/HiringPanel.jsx';
 import IssuesPanel from './admin/IssuesPanel.jsx';
 import RequestsPanel from './admin/RequestsPanel.jsx';
 import FinancePanel from './admin/FinancePanel.jsx';
@@ -26,7 +27,7 @@ const ROLE_SECTIONS = {
   super: null,
   dispatch: ['', 'requests', 'enquiries', 'customers', 'issues', 'finance', 'employees', 'audit-log', 'services', 'areas', 'profile'],
   finance: ['', 'finance', 'payouts', 'audit-log', 'customers', 'profile'],
-  readonly: null
+  readonly: ['', 'requests', 'enquiries', 'customers', 'issues', 'finance', 'employees', 'payouts', 'audit-log', 'services', 'areas', 'profile']
 };
 
 function visibleSections(adminRole) {
@@ -36,18 +37,34 @@ function visibleSections(adminRole) {
 
 const LINKS = [
   { section: '', labelKey: 'nav.overview', label: t('nav.overview'), icon: Calendar },
-  { section: 'requests', labelKey: 'nav.requestQueue', label: t('nav.requestQueue'), icon: Inbox },
-  { section: 'enquiries', labelKey: 'nav.enquiries', label: t('nav.enquiries'), icon: Inbox },
+  { section: 'requests', labelKey: 'nav.requestQueue', label: t('nav.requestQueue'), icon: Car },
+  { section: 'enquiries', labelKey: 'nav.enquiries', label: t('nav.enquiries'), icon: Mail },
   { section: 'customers', labelKey: 'nav.customers', label: t('nav.customers'), icon: Users },
   { section: 'issues', labelKey: 'nav.issues', label: t('nav.issues'), icon: Alert },
   { section: 'finance', labelKey: 'nav.finance', label: t('nav.finance'), icon: Cash },
   { section: 'employees', labelKey: 'nav.drivers', label: t('nav.drivers'), icon: IdCard },
+  { section: 'hiring', labelKey: 'nav.hiring', label: t('nav.hiring'), icon: Briefcase },
   { section: 'payouts', labelKey: 'nav.driverPayouts', label: t('nav.driverPayouts'), icon: PaymentCard },
   { section: 'audit-log', labelKey: 'nav.auditLog', label: t('nav.auditLog'), icon: Shield },
-  { section: 'services', labelKey: 'nav.servicesForms', label: t('nav.servicesForms'), icon: Briefcase },
+  { section: 'services', labelKey: 'nav.servicesForms', label: t('nav.servicesForms'), icon: Sliders },
   { section: 'areas', labelKey: 'nav.serviceAreas', label: t('nav.serviceAreas'), icon: Pin },
-  { section: 'profile', labelKey: 'nav.profile', label: t('nav.profile'), icon: Users }
+  { section: 'profile', labelKey: 'nav.profile', label: t('nav.profile'), icon: User }
 ];
+
+const SECTION_INTROS = {
+  requests: 'adminShell.introRequests',
+  enquiries: 'adminShell.introEnquiries',
+  customers: 'adminShell.introCustomers',
+  issues: 'adminShell.introIssues',
+  finance: 'adminShell.introFinance',
+  employees: 'adminShell.introEmployees',
+  hiring: 'adminShell.introHiring',
+  payouts: 'adminShell.introPayouts',
+  'audit-log': 'adminShell.introAuditLog',
+  services: 'adminShell.introServices',
+  areas: 'adminShell.introAreas',
+  profile: 'adminShell.introProfile'
+};
 
 export default function AdminDashboard({ token, section, user, onSignOut }) {
   useLocale();
@@ -96,7 +113,8 @@ export default function AdminDashboard({ token, section, user, onSignOut }) {
       workspace={t('workspace.operations')}
       roleLabel={`${t('role.admin')} · ${t(`adminRole.${adminRole}`)}`}
       title={section ? t(page.labelKey) : t('adminShell.overviewTitle')}
-      intro={!section && t('adminShell.overviewText')}
+      intro={t(section && SECTION_INTROS[section] ? SECTION_INTROS[section] : 'adminShell.overviewText')}
+      alertCount={openIssues}
       action={!section && links.some((link) => link.section === 'requests') && <Link className="btn dashboard-primary" to="/dashboard/admin/requests">
         {t('adminShell.openRequestQueue')} <ArrowRight size={17} />
       </Link>}
@@ -111,6 +129,7 @@ export default function AdminDashboard({ token, section, user, onSignOut }) {
       {section === 'audit-log' && <AuditLogPanel token={token} />}
       {section === 'finance' && <FinancePanel token={token} />}
       {section === 'employees' && <EmployeesPanel token={token} monitor={monitor} />}
+      {section === 'hiring' && <HiringPanel token={token} />}
       {section === 'payouts' && <PayoutsPanel token={token} />}
       {section === 'areas' && <AreasPanel token={token} />}
       {section === 'services' && (

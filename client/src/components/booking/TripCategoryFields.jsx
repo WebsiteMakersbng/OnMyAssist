@@ -1,5 +1,6 @@
 import { t, useLocale } from '../../i18n.js';
 import { formatDistanceRate } from '../../driverBooking.js';
+import { Refresh } from '../Icons.jsx';
 
 export default function TripCategoryFields({ choices, category, pending, showDistanceRate, error, onSelect, onConfirm }) {
   useLocale();
@@ -8,7 +9,7 @@ export default function TripCategoryFields({ choices, category, pending, showDis
   return (
     <fieldset className="trip-category" data-invalid={Boolean(message)}
       aria-describedby={message ? 'trip-category-error' : undefined}>
-      <legend>{t('booking.tripType')}</legend>
+      <legend><span className="field__label-icon"><Refresh size={15} /></span>{t('booking.tripType')}</legend>
       <div className="trip-category__choices">
         {choices.map(({ id, label, imageUrl }) => (
           <label className="trip-category__choice" key={id}>
@@ -32,7 +33,6 @@ export default function TripCategoryFields({ choices, category, pending, showDis
           {showDistanceRate && <p>{t('booking.selectedDistanceRate')} <strong>{formatDistanceRate(category.ratePerKmPaise)}</strong></p>}
         </div>
       )}
-      {category && showDistanceRate && <p className="hint">{t('booking.dispatchConfirmDistanceText')}</p>}
     </fieldset>
   );
 }

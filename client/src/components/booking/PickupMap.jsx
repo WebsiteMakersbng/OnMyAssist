@@ -17,7 +17,7 @@ const icon = L.icon({
   shadowSize: [41, 41]
 });
 
-export default function PickupMap({ token, point, center, onPoint }) {
+export default function PickupMap({ token, point, center, onPoint, destination }) {
   useLocale();
   const container = useRef(null);
   const map = useRef(null);
@@ -61,18 +61,20 @@ export default function PickupMap({ token, point, center, onPoint }) {
     } else if (marker.current) {
       marker.current.setLatLng(point);
     } else {
-      marker.current = L.marker(point, { draggable: true, icon, title: t('pickup.candidatePin'), alt: t('pickup.candidatePin') })
+      const label = t(destination ? 'pickup.destinationMapLabel' : 'pickup.candidatePin');
+      marker.current = L.marker(point, { draggable: true, icon, title: label, alt: label })
         .on('dragend', ({ target }) => onPoint(target.getLatLng().wrap()))
         .addTo(map.current);
     }
-  }, [point, onPoint]);
+  }, [point, onPoint, destination]);
 
   return failed
     ? <p className="alert" role="status">{t('pickup.mapLoadFailed')}</p>
     : (
       <>
-        <p className="hint">{t('pickup.mapHint')}</p>
-        <div className="pickup-map" ref={container} role="region" aria-label={t('pickup.mapLabel')} />
+        <p className="hint">{t(destination ? 'pickup.destinationMapHint' : 'pickup.mapHint')}</p>
+        <div className="pickup-map" ref={container} role="region"
+          aria-label={t(destination ? 'pickup.destinationMapLabel' : 'pickup.mapLabel')} />
       </>
     );
 }

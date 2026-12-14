@@ -64,8 +64,10 @@ Gate to live:
 1. Configure `NOTIFY_WEBHOOK_URL` plus `NOTIFY_WEBHOOK_SECRET` (sent as
    `x-notify-secret`), or the full `SMTP_*` set, on staging.
 2. Trigger each message type end to end on staging: booking created,
-   offer sent, payment deadline reminder, and password reset. Test phone
-   verification codes if you use them.
+   offer sent, payment deadline reminder, password reset (both email and
+   SMS for employee mobile recovery), hiring contact verification (both
+   email and SMS), and hiring approval email. Test phone verification
+   codes if you use them.
 3. Confirm rows land as `sent` (check the `notifications` table status
    and your provider's logs), then repeat on live.
 4. Keep `NOTIFY_WORKER_INTERVAL_MS` at the default 30000. Setting it to
@@ -161,6 +163,12 @@ Run through this on the target host before every deploy:
   one, so rate limiting keys on the real client IP.
 - A fresh backup exists and the restore test below passed within the
   last month (and always immediately before `db:setup`).
+- Confirm production database backup retention is configured for a rolling
+  30-day maximum for backups containing hiring data (both on-host and off-host
+  copies), while keeping at least 7 daily backups.
+- Confirm both email and SMS delivery providers succeeded on staging for
+  hiring verification codes, approval notifications, and employee mobile/email
+  password resets.
 - Set `VITE_PUBLIC_SITE_URL` in the client build environment to the confirmed
   HTTPS origin. The build uses it for the sitemap, social links, and canonical
   URLs. A build without it opts out of indexing.
@@ -189,9 +197,12 @@ mysqldump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p \
 sha256sum "backups/onmyassist-$(date +%F-%H%M).sql.gz" > backups/LATEST.sha256
 ```
 
-Ship backups off the host (object storage or a second machine) and keep
-at least 7 daily copies. A backup that only lives on the same disk does
-not survive the failures that matter.
+Ship backups off the host (object storage or a second machine), keep
+at least 7 daily copies, and enforce a **rolling 30-day maximum** for any
+backup copy (on-host and off-host) that contains hiring application data or
+private uploaded documents. Configure lifecycle expiry on off-host object
+storage and prune local copies older than 30 days. A backup that only lives on
+the same disk does not survive the failures that matter.
 
 Tested restore (always into a throwaway database first):
 
@@ -217,8 +228,11 @@ Record the date, backup file, and row counts of each restore test in the
 release notes. An untested backup is a hope, not a plan.
 
 Real restore to live: stop the server, restore over `DB_NAME` as above,
-run `npm run db:setup` only if the code version changed, start the
-server, and run the deployment smoke below.
+run `npm run db:setup` only if the code version changed, run the retention
+sweep (`npm run retention:sweep --workspace server`) **before reopening the
+restored app** so any hiring applications, documents, or personal data whose
+retention deadlines passed after the backup was taken are expired and purged,
+start the server, and run the deployment smoke below.
 
 ## Deployment procedure and smoke
 
@@ -344,11 +358,16 @@ WHERE payment_status = 'online_pending'
 ```
 
 The retention sweep runs on the notification worker tick: expired
-sessions/resets/OTPs are deleted, old notifications purged
-(`RETENTION_NOTIFICATION_DAYS`, default 90), closed enquiries anonymised
-after `RETENTION_ENQUIRY_DAYS` (default 365), and declined/cancelled
-assignment addresses stripped after `RETENTION_ASSIGNMENT_DAYS`
-(default 30). Owner/legal sign-off is required before treating those
+sessions/resets/OTPs and hiring verification proofs are deleted, old
+notifications purged (`RETENTION_NOTIFICATION_DAYS`, default 90), closed
+enquiries anonymised after `RETENTION_ENQUIRY_DAYS` (default 365),
+declined/cancelled assignment addresses stripped after
+`RETENTION_ASSIGNMENT_DAYS` (default 30), pending hiring applications expired
+after 180 days (closure timestamp set to their scheduled expiry), hiring
+documents and file metadata deleted 90 days after closure, and hiring
+applicant names, contacts, answers, and submission attempt digests removed 12
+calendar months after closure (retaining job ID, outcome, timestamps, reviewer
+ID, and employee link). Owner/legal sign-off is required before treating those
 defaults as policy.
 
 ## Single-instance limits

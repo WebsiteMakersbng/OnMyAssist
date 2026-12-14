@@ -1,20 +1,21 @@
 import { cancelPayment, dispatchAllowed } from '../driver-payment-state.js';
 import { mountDispatchPayments } from './payments.js';
 import { planTripCategoryImages, planVehicleSave, prepareVehicleOptions, vehicleImageHandler } from '../driver-vehicle-images.js';
+import { randomBytes } from 'node:crypto';
 import { Router, json } from 'express';
 import { bumpSessionVersion, hashPassword, hasUsersColumn, purgeUserSessions, sqlDateTime } from '../auth.js';
 import { isOfferable } from '../availability.js';
 import { payoutColumns } from '../payout-core.js';
-import { writeAudit, parseAuditDetail } from '../audit.js';
+import { writeAudit, writeAuditTx, parseAuditDetail } from '../audit.js';
 import { config } from '../config.js';
-import { query } from '../db.js';
+import { pool, query } from '../db.js';
 import { HOURLY_PRICING } from '../checkout-terms.js';
 import { DRIVER_ASSIST_SLUG, driverBookingEnabled, driverBookingMode, driverBookingSettingsFromRow, validDriverHourlyRate, validateDriverBookingSettings, vehicleOptionsFromRow } from '../driver-booking.js';
 import { employeeServices } from '../employee-services.js';
 import { requireAdminRole, requireRole } from '../middleware.js';
 import { isCommonPassword } from '../password-policy.js';
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../../../shared/account.mjs';
-import { checkBooking, hasAssignmentExpiresAt, inTransaction, loadRequest, loadRequests, parseRequestPage, parseSince, PAGE_MAX_LIMIT, requestCursor, requestReference } from '../requests.js';
+import { INDIAN_MOBILE_ERROR, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, indianMobileDigits, normalizeLoginEmail } from '../../../shared/account.mjs';
+import { checkBooking, hasAssignmentExpiresAt, inTransaction, isLockContention, loadRequest, loadRequests, parseRequestPage, parseSince, PAGE_MAX_LIMIT, requestCursor, requestReference } from '../requests.js';
 import { isTripDate, isTripTime } from '../../../shared/driver-trip.mjs';
 import { bookingNotification, enqueueNotification } from '../notifications.js';
 import { computeOfferExpiry, expireStaleOffers, slaMinutes } from '../offers.js';
@@ -23,6 +24,12 @@ import {
 } from '../request-issues.js';
 import { applyBookingFieldEdit, EDITABLE_FIELDS } from '../booking-edit.js';
 import { hasFavouritesTable } from '../user-depth.js';
+import {
+  dbUtcMs, expireFavoriteWindowTx, hasFavoriteDispatchColumns, sweepFavoriteDispatch
+} from '../favorite-dispatch.js';
+import { hasPickupCoverageColumns, isApprovedException } from '../pickup-coverage.js';
+import { hasPostalSchema, pinCodeCoverageEnabled } from '../pickup-postal.js';
+import { validatePostalCodes } from '../../../shared/pickup-area.mjs';
 import { PAYMENT_TIMINGS, serviceFromRow, slugify, validateService } from '../services.js';
 
 export const adminRouter = Router();
@@ -227,6 +234,28 @@ adminRouter.put('/services/:id', superOnly, json({ limit: '8mb' }), async (req, 
       }
       if (Object.keys(errors).length) return { status: 400, error: 'Validation failed', details: errors };
 
+      // Spec 0019: while PIN-code coverage is on, an admin save may
+      // not disable map pickup or take Driver Assist out of
+      // structured mode; new PIN bookings would have nowhere to go.
+      if (pinCodeCoverageEnabled()) {
+        const candidate = {
+          ...current,
+          rate_amount: values.rate_amount,
+          rate_unit: values.rate_unit ?? current.rate_unit,
+          duration_minutes: values.duration_minutes,
+          driver_booking_settings: changedSettings ?? current.driver_booking_settings
+        };
+        if (driverBookingMode(candidate) !== 'structured'
+          || !driverBookingSettingsFromRow(candidate).mapPickup?.enabled) {
+          return {
+            status: 409,
+            code: 'pickup_pin_coverage_not_ready',
+            error: 'Pickup PIN code coverage is on, so map pickup must stay enabled for structured Driver Assist.',
+            details: { driverBookingSettings: 'Keep map pickup enabled while PIN code coverage is on.' }
+          };
+        }
+      }
+
       if (!values.is_active) {
         const blocked = await checkServiceRemoval(db, id);
         if (blocked) return blocked;
@@ -292,11 +321,14 @@ const PAYMENT_STATUSES = ['offline_due', 'online_pending', 'paid', 'closed_unpai
 // Shared filter parsing for the request list and the CSV export (AUD-017/018):
 // status, paymentStatus, exception, and free-text search over reference,
 // customer, employee, area, and service (the columns the queue UI searches).
-function requestListFilters(rawQuery = {}) {
+async function requestListFilters(rawQuery = {}) {
   const status = String(rawQuery.status || '');
   const paymentStatus = String(rawQuery.paymentStatus || '');
+  const pickupCoverage = String(rawQuery.pickupCoverage || '');
   const exception = String(rawQuery.exception || '').trim().slice(0, 64);
   const search = String(rawQuery.search || '').trim().slice(0, 100);
+  const coverageCols = await hasPickupCoverageColumns().catch(() => false);
+  const postalCols = await hasPostalSchema().catch(() => false);
   const conditions = [];
   const params = [];
   if (REQUEST_STATUSES.includes(status)) {
@@ -307,15 +339,19 @@ function requestListFilters(rawQuery = {}) {
     conditions.push('r.payment_status = ?');
     params.push(paymentStatus);
   }
+  if (coverageCols && ['pending', 'approved', 'declined'].includes(pickupCoverage)) {
+    conditions.push('r.pickup_coverage_state = ?');
+    params.push(pickupCoverage);
+  }
   if (exception) {
     conditions.push('r.payment_exception_code = ?');
     params.push(exception);
   }
   if (search) {
     const term = likeTerm(search);
-    params.push(term, term, term, term, term);
+    params.push(term, term, term, term, term, ...(coverageCols ? [term] : []), ...(postalCols ? [term] : []));
     let fragment = '(c.display_name LIKE ? OR c.username LIKE ? OR e.display_name LIKE ?'
-      + ' OR a.name LIKE ? OR r.service_name LIKE ?';
+      + ` OR a.name LIKE ? OR r.service_name LIKE ?${coverageCols ? ' OR r.pickup_area_text LIKE ?' : ''}${postalCols ? ' OR r.pickup_postal_code LIKE ?' : ''}`;
     const referenceMatch = search.match(/^REQ-?(\d+)$/i) || search.match(/^(\d+)$/);
     if (referenceMatch) {
       fragment += ' OR r.id = ?';
@@ -345,10 +381,12 @@ adminRouter.get('/requests', async (req, res, next) => {
   if (sinceInvalid) {
     return res.status(400).json({ error: 'Validation failed', details: { since: 'Send a valid sync timestamp.' } });
   }
-  const { conditions, params } = requestListFilters(req.query);
+  const { conditions, params } = await requestListFilters(req.query);
   try {
     // Expired offers return to this queue before it is read (AUD-039);
     // the sweep is indexed and a no-op on unmigrated databases.
+    // Favourite windows transition first so dispatch sees live state.
+    await sweepFavoriteDispatch();
     await expireStaleOffers();
     // Watermark captured before the read: any row changed after this
     // second satisfies `updated_at >= since` on the next poll.
@@ -397,7 +435,7 @@ function csvCell(value) {
 }
 
 adminRouter.get('/requests/export.csv', async (req, res, next) => {
-  const { conditions, params } = requestListFilters(req.query);
+  const { conditions, params } = await requestListFilters(req.query);
   try {
     await expireStaleOffers();
     const rows = await query(
@@ -647,7 +685,7 @@ adminRouter.get('/finance/summary', async (req, res, next) => {
   }
 });
 
-const ASSIGNMENT_REQUEST = `SELECT r.id, r.status, r.service_id, r.area_id, r.customer_id, r.assigned_employee_id, r.payment_method, r.payment_status, r.driver_booking_snapshot
+const ASSIGNMENT_REQUEST = (favCols = false, covCols = false) => `SELECT r.id, r.status, r.service_id, r.area_id, r.customer_id, r.assigned_employee_id, r.payment_method, r.payment_status, r.driver_booking_snapshot${favCols ? ', r.favorite_dispatch_state, r.favorite_dispatch_expires_at' : ''}${covCols ? ', r.pickup_coverage_state, r.pickup_area_text' : ''}
                             FROM service_requests r WHERE r.id = ?`;
 const LATEST_ASSIGNMENT = `SELECT id, employee_id, status FROM request_assignments
                            WHERE request_id = ? ORDER BY id DESC LIMIT 1`;
@@ -660,12 +698,19 @@ adminRouter.get('/requests/:id/eligible-employees', async (req, res, next) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(404).json({ error: 'Request not found' });
   try {
+    const favCols = await hasFavoriteDispatchColumns();
+    const covCols = await hasPickupCoverageColumns();
     const result = await inTransaction(async (db) => {
-      const [[request]] = await db.execute(ASSIGNMENT_REQUEST, [id]);
+      const [[request]] = await db.execute(ASSIGNMENT_REQUEST(favCols, covCols), [id]);
       if (!request) return null;
       const [[latest]] = await db.execute(LATEST_ASSIGNMENT, [id]);
       const assignmentId = latest?.id ?? null;
       if (!ASSIGNABLE_STATUSES.includes(request.status) || !request.service_id || !dispatchAllowed(request)) return { rows: [], assignmentId, customerId: request.customer_id };
+      // Manual assignment is blocked while favourite dispatch owns the
+      // booking (waiting, priority, or open to all drivers).
+      if (favCols && ['waiting', 'priority', 'open'].includes(request.favorite_dispatch_state)) {
+        return { rows: [], assignmentId, customerId: request.customer_id };
+      }
 
       const select = await employeeSelectSql();
       const [rows] = await db.execute(
@@ -679,7 +724,9 @@ adminRouter.get('/requests/:id/eligible-employees', async (req, res, next) => {
       // windows do not cover now for this area are not offerable.
       const offerable = [];
       for (const row of rows) {
-        if (await isOfferable(row.id, request.service_id, request.area_id, { executor: db })) {
+        if (await isOfferable(row.id, request.service_id, request.area_id, {
+          executor: db, ignoreWindowArea: isApprovedException(request)
+        })) {
           offerable.push(row);
         }
       }
@@ -716,10 +763,21 @@ adminRouter.post('/requests/:id/assign', dispatchOnly, async (req, res, next) =>
 
   try {
     const hasExpires = await hasAssignmentExpiresAt();
+    const favCols = await hasFavoriteDispatchColumns();
+    const covCols = await hasPickupCoverageColumns();
     const outcome = await inTransaction(async (db) => {
-      const [[request]] = await db.execute(`${ASSIGNMENT_REQUEST} FOR UPDATE`, [id]);
+      const [[request]] = await db.execute(`${ASSIGNMENT_REQUEST(favCols, covCols)} FOR UPDATE`, [id]);
       if (!request) return { status: 404, error: 'Request not found' };
       if (!dispatchAllowed(request)) return { status: 409, error: 'Verify the online payment before assigning this booking.' };
+      // Favourite dispatch owns the booking in waiting, priority, and
+      // open (spec 0016); an overdue window opens under this lock and
+      // still refuses manual assignment.
+      if (favCols && ['waiting', 'priority', 'open'].includes(request.favorite_dispatch_state)) {
+        if (request.favorite_dispatch_state === 'priority') {
+          await expireFavoriteWindowTx(db, request);
+        }
+        return { status: 409, error: 'This booking is being handled through favourite driver dispatch.' };
+      }
       if (!ASSIGNABLE_STATUSES.includes(request.status)) {
         return { status: 409, error: 'Only requests awaiting assignment or a response can be assigned.' };
       }
@@ -749,7 +807,9 @@ adminRouter.post('/requests/:id/assign', dispatchOnly, async (req, res, next) =>
       if (!eligible || (!retry && !eligible.is_online)) {
         return { status: 409, error: 'That employee is no longer available for this service.' };
       }
-      if (!retry && !(await isOfferable(employeeId, request.service_id, request.area_id, { executor: db }))) {
+      if (!retry && !(await isOfferable(employeeId, request.service_id, request.area_id, {
+        executor: db, ignoreWindowArea: isApprovedException(request)
+      }))) {
         return { status: 409, error: 'That employee is not available in their stated window for this booking.' };
       }
       if (retry) return { retry: true };
@@ -835,11 +895,18 @@ adminRouter.patch('/requests/:id', dispatchOnly, async (req, res, next) => {
         [id, status]
       );
       if (status === 'new') {
+        // Reopening an accepted booking returns it to ordinary
+        // dispatch without another favourite window (spec 0016).
+        const reopen = ['accepted', 'in_progress'].includes(fromStatus)
+          && 'favorite_dispatch_state' in request;
         await db.execute(
-          "UPDATE service_requests SET status = 'new', assigned_employee_id = NULL WHERE id = ?",
+          `UPDATE service_requests SET status = 'new', assigned_employee_id = NULL
+           ${reopen ? `, favorite_dispatch_state = NULL, favorite_dispatch_expires_at = NULL, favorite_dispatch_opened_at = NULL` : ''}
+           WHERE id = ?`,
           [id]
         );
       } else if (status === 'cancelled') {
+        // cancelPayment also finishes any favourite dispatch window.
         await cancelPayment(db, request, req.user.id);
       } else {
         await db.execute('UPDATE service_requests SET status = ? WHERE id = ?', [status, id]);
@@ -871,6 +938,90 @@ adminRouter.patch('/requests/:id', dispatchOnly, async (req, res, next) => {
       }
     } catch {
       // Best-effort only; the response below is unaffected.
+    }
+    return res.json({ request });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/* ---------- Pickup coverage review (spec 0017) ---------- */
+
+// Staff decision on a pending typed pickup. Under the booking lock a
+// repeat of the saved decision is a no-op 200; the opposite decision,
+// a booking with no review pending, and any decision on a closed
+// booking without a saved outcome are conflicts. Decline commits the
+// cancellation and payment transition together; refunds then follow
+// the existing staff flow with no provider call inside this decision.
+adminRouter.post('/requests/:id/pickup-coverage', dispatchOnly, async (req, res, next) => {
+  const id = parseId(req.params.id);
+  const decision = String(req.body?.decision || '');
+  if (!id) return res.status(404).json({ error: 'Request not found' });
+  if (!['approve', 'decline'].includes(decision)) {
+    return res.status(400).json({
+      error: 'Validation failed',
+      details: { decision: 'Choose approve or decline.' }
+    });
+  }
+  const wanted = decision === 'approve' ? 'approved' : 'declined';
+  try {
+    if (!(await hasPickupCoverageColumns().catch(() => false))) {
+      return res.status(409).json({ error: 'This booking has no pickup coverage review pending.' });
+    }
+    const outcome = await inTransaction(async (db) => {
+      const [[request]] = await db.execute(
+        'SELECT * FROM service_requests WHERE id = ? FOR UPDATE', [id]
+      );
+      if (!request) return { status: 404, error: 'Request not found' };
+      const current = request.pickup_coverage_state ?? null;
+      if (current === wanted) return { repeat: true };
+      if (current !== 'pending' || request.status !== 'new') {
+        return { status: 409, error: 'This pickup coverage decision is no longer available.' };
+      }
+      if (decision === 'approve') {
+        if (request.payment_method === 'online' && request.payment_status === 'online_pending'
+          && request.payment_deadline) {
+          const [[{ now }]] = await db.query('SELECT UTC_TIMESTAMP(6) AS now');
+          if (dbUtcMs(request.payment_deadline) <= dbUtcMs(now)) {
+            // At or past the payment deadline the existing expiry
+            // process closes the booking; approval cannot reopen it.
+            await cancelPayment(db, request, null);
+            return { status: 409, error: 'This booking payment deadline has passed. It is closed.' };
+          }
+        }
+        await db.execute(
+          'UPDATE service_requests SET pickup_coverage_state = ? WHERE id = ?', ['approved', id]
+        );
+        return { changed: 'approved' };
+      }
+      await db.execute(
+        `UPDATE request_assignments SET status = 'cancelled', responded_at = NOW()
+         WHERE request_id = ? AND status IN ('pending', 'accepted')`,
+        [id]
+      );
+      await db.execute(
+        'UPDATE service_requests SET pickup_coverage_state = ? WHERE id = ?', ['declined', id]
+      );
+      request.pickup_coverage_state = 'declined';
+      await cancelPayment(db, request, req.user.id);
+      return { changed: 'declined' };
+    });
+    if (outcome?.error) return res.status(outcome.status).json({ error: outcome.error });
+    const request = await loadRequest(id, { history: true, payments: true, dispatch: true });
+    if (outcome?.changed) {
+      await writeAudit(req, `request.pickup_coverage_${outcome.changed}`, 'request', id, {
+        decision, pickupCoverageState: outcome.changed
+      });
+      try {
+        if (outcome.changed === 'declined') {
+          await bookingNotification(id, 'booking_cancelled', { dedupe: true });
+          if (request?.paymentStatus === 'refund_due') {
+            await bookingNotification(id, 'refund_due', { dedupe: true });
+          }
+        }
+      } catch {
+        // Best-effort only; the decision itself has committed.
+      }
     }
     return res.json({ request });
   } catch (error) {
@@ -1038,6 +1189,8 @@ function employeeFromRow(row, services) {
     username: row.username,
     displayName: row.display_name,
     phone: row.phone,
+    loginEmail: row.login_email ?? null,
+    loginMobile: row.login_mobile ?? null,
     area: row.area_id ? { id: row.area_id, name: row.area_name } : null,
     isActive: Boolean(row.is_active),
     serviceIds: services.map((service) => service.id),
@@ -1066,14 +1219,18 @@ let employeeSelectProbe = null;
 async function employeeSelectSql() {
   if (!employeeSelectProbe) {
     employeeSelectProbe = (async () => {
-      const [hasLicence, hasVerification, payouts] = await Promise.all([
+      const [hasLicence, hasVerification, hasLoginEmail, hasLoginMobile, payouts] = await Promise.all([
         hasUsersColumn('licence_number').catch(() => false),
         hasUsersColumn('verification_status').catch(() => false),
+        hasUsersColumn('login_email').catch(() => false),
+        hasUsersColumn('login_mobile').catch(() => false),
         payoutColumns().catch(() => new Set())
       ]);
       const voidFilter = payouts.has('voided_at') ? ' AND p.voided_at IS NULL' : '';
       return `
   SELECT u.id, u.username, u.display_name, u.phone, u.area_id, u.is_active, a.name AS area_name,
+    ${hasLoginEmail ? 'u.login_email,' : 'NULL AS login_email,'}
+    ${hasLoginMobile ? 'u.login_mobile,' : 'NULL AS login_mobile,'}
     ${hasLicence ? 'u.licence_number,' : 'NULL AS licence_number,'}
     ${hasVerification ? 'u.verification_status, u.verified_at,' : "'pending' AS verification_status, NULL AS verified_at,"}
     (SELECT COUNT(*) FROM request_assignments ra
@@ -1102,6 +1259,19 @@ async function employeesFromRows(rows) {
   return rows.map((row) => employeeFromRow(row, byEmployee.get(row.id)));
 }
 
+// Maps a unique-index duplicate to the form field that owns it (spec 0015).
+function duplicateEmployeeField(error) {
+  if (!error || error.code !== 'ER_DUP_ENTRY' || typeof error.message !== 'string') return null;
+  if (error.message.includes('uniq_users_login_email')) return ['loginEmail', 'That login email is already in use'];
+  if (error.message.includes('uniq_users_login_mobile')) return ['loginMobile', 'That login mobile number is already in use'];
+  if (error.message.includes('uniq_users_username')) return ['username', 'That username is taken'];
+  return null;
+}
+
+function generatedEmployeeUsername() {
+  return `emp_${randomBytes(8).toString('hex')}`;
+}
+
 async function validateEmployee(body, { creating }) {
   const errors = {};
   const displayName = String(body.displayName || '').trim();
@@ -1112,8 +1282,32 @@ async function validateEmployee(body, { creating }) {
   let serviceId;
 
   if (displayName.length < 2 || displayName.length > 120) errors.displayName = 'Enter the employee name';
-  if (creating && !/^[a-z0-9._-]{3,64}$/.test(username)) {
-    errors.username = 'Use 3–64 letters, numbers, dots, dashes or underscores';
+  // Login contacts (spec 0015): stored canonical, independent of profile
+  // phone/email. Omission keeps the saved value on edit; empty clears it.
+  const loginEmailProvided = body.loginEmail !== undefined;
+  const loginMobileProvided = body.loginMobile !== undefined;
+  let loginEmail;
+  let loginMobile;
+  if (loginEmailProvided) {
+    const raw = typeof body.loginEmail === 'string' ? body.loginEmail.trim() : null;
+    if (raw === null) errors.loginEmail = 'Enter a valid email address';
+    else if (!raw) loginEmail = null;
+    else {
+      loginEmail = normalizeLoginEmail(raw);
+      if (!loginEmail) errors.loginEmail = 'Enter a valid email address';
+    }
+  }
+  if (loginMobileProvided) {
+    const raw = typeof body.loginMobile === 'string' ? body.loginMobile.trim() : null;
+    if (raw === null) errors.loginMobile = INDIAN_MOBILE_ERROR;
+    else if (!raw) loginMobile = null;
+    else {
+      loginMobile = indianMobileDigits(raw);
+      if (!loginMobile) errors.loginMobile = INDIAN_MOBILE_ERROR;
+    }
+  }
+  if (creating && !errors.loginEmail && !errors.loginMobile && !loginEmail && !loginMobile) {
+    errors.loginEmail = 'Add a login email or mobile number so the driver can sign in';
   }
   if ((creating || password) && password.length < PASSWORD_MIN_LENGTH) {
     errors.password = `Use at least ${PASSWORD_MIN_LENGTH} characters`;
@@ -1150,7 +1344,9 @@ async function validateEmployee(body, { creating }) {
     values: {
       displayName, username, password, phone: phone || null, areaId, serviceId,
       licenceNumber: licenceProvided ? (licenceNumber || null) : undefined,
-      verificationStatus: verificationProvided ? verificationStatus : undefined
+      verificationStatus: verificationProvided ? verificationStatus : undefined,
+      loginEmail: loginEmailProvided ? loginEmail : undefined,
+      loginMobile: loginMobileProvided ? loginMobile : undefined
     }
   };
 }
@@ -1167,9 +1363,6 @@ adminRouter.get('/employees', async (req, res, next) => {
 adminRouter.post('/employees', superOnly, async (req, res, next) => {
   try {
     const { errors, values } = await validateEmployee(req.body || {}, { creating: true });
-    if (!errors.username && (await query('SELECT id FROM users WHERE username = ?', [values.username])).length) {
-      errors.username = 'That username is taken';
-    }
     if (Object.keys(errors).length) return res.status(400).json({ error: 'Validation failed', details: errors });
 
     const passwordHash = await hashPassword(values.password);
@@ -1177,36 +1370,59 @@ adminRouter.post('/employees', superOnly, async (req, res, next) => {
     // must rotate on first sign-in (AUD-001 deferred rotation).
     const forceChange = await hasUsersColumn('must_change_password').catch(() => false);
     const hasLicence = await hasUsersColumn('licence_number').catch(() => false);
+    const hasLoginEmail = await hasUsersColumn('login_email').catch(() => false);
+    const hasLoginMobile = await hasUsersColumn('login_mobile').catch(() => false);
     const verificationStatus = values.verificationStatus ?? 'pending';
-    const id = await inTransaction(async (db) => {
-      const columns = 'username, password_hash, role, display_name, phone, area_id';
-      const placeholders = "?, ?, 'employee', ?, ?, ?";
-      const params = [values.username, passwordHash, values.displayName, values.phone, values.areaId];
-      let columnsSql = columns;
-      let placeholdersSql = placeholders;
-      if (forceChange) { columnsSql += ', must_change_password'; placeholdersSql += ', 1'; }
-      if (hasLicence) {
-        columnsSql += ', licence_number, verification_status, verified_at';
-        placeholdersSql += ', ?, ?, ?';
-        params.push(values.licenceNumber ?? null, verificationStatus, verificationStatus === 'verified' ? sqlDateTime() : null);
+    // The internal username is generated (spec 0015), never chosen in the
+    // form; a collision retries with a fresh name. Login contact conflicts
+    // report against their field from the unique indexes.
+    let id = null;
+    let username = null;
+    for (let attempt = 0; attempt < 5 && id === null; attempt += 1) {
+      username = generatedEmployeeUsername();
+      try {
+        id = await inTransaction(async (db) => {
+          const columns = 'username, password_hash, role, display_name, phone, area_id';
+          const placeholders = "?, ?, 'employee', ?, ?, ?";
+          const params = [username, passwordHash, values.displayName, values.phone, values.areaId];
+          let columnsSql = columns;
+          let placeholdersSql = placeholders;
+          if (forceChange) { columnsSql += ', must_change_password'; placeholdersSql += ', 1'; }
+          if (hasLicence) {
+            columnsSql += ', licence_number, verification_status, verified_at';
+            placeholdersSql += ', ?, ?, ?';
+            params.push(values.licenceNumber ?? null, verificationStatus, verificationStatus === 'verified' ? sqlDateTime() : null);
+          }
+          if (hasLoginEmail) { columnsSql += ', login_email'; placeholdersSql += ', ?'; params.push(values.loginEmail ?? null); }
+          if (hasLoginMobile) { columnsSql += ', login_mobile'; placeholdersSql += ', ?'; params.push(values.loginMobile ?? null); }
+          const [result] = await db.execute(
+            `INSERT INTO users (${columnsSql}) VALUES (${placeholdersSql})`,
+            params
+          );
+          await db.execute('INSERT INTO employee_services (employee_id, service_id) VALUES (?, ?)',
+            [result.insertId, values.serviceId]);
+          return result.insertId;
+        });
+      } catch (error) {
+        const duplicate = duplicateEmployeeField(error);
+        if (duplicate && duplicate[0] !== 'username') {
+          return res.status(400).json({ error: 'Validation failed', details: { [duplicate[0]]: duplicate[1] } });
+        }
+        if (error.code === 'ER_NO_REFERENCED_ROW_2') {
+          return res.status(400).json({ error: 'Validation failed', details: { serviceIds: 'A selected service no longer exists' } });
+        }
+        if (error.code !== 'ER_DUP_ENTRY') return next(error);
       }
-      const [result] = await db.execute(
-        `INSERT INTO users (${columnsSql}) VALUES (${placeholdersSql})`,
-        params
-      );
-      await db.execute('INSERT INTO employee_services (employee_id, service_id) VALUES (?, ?)',
-        [result.insertId, values.serviceId]);
-      return result.insertId;
-    });
+    }
+    if (id === null) {
+      return res.status(400).json({ error: 'Validation failed', details: { username: 'That username is taken' } });
+    }
     await writeAudit(req, 'employee.created', 'employee', id, {
-      username: values.username, displayName: values.displayName, serviceId: values.serviceId
+      username, displayName: values.displayName, serviceId: values.serviceId
     });
     const [employee] = await employeesFromRows(await query(`${await employeeSelectSql()} AND u.id = ?`, [id]));
     return res.status(201).json({ employee });
   } catch (error) {
-    if (error.code === 'ER_DUP_ENTRY') {
-      return res.status(400).json({ error: 'Validation failed', details: { username: 'That username is taken' } });
-    }
     if (error.code === 'ER_NO_REFERENCED_ROW_2') {
       return res.status(400).json({ error: 'Validation failed', details: { serviceIds: 'A selected service no longer exists' } });
     }
@@ -1224,8 +1440,19 @@ adminRouter.put('/employees/:id', superOnly, async (req, res, next) => {
     const isActive = req.body?.isActive === false ? 0 : 1;
     const passwordHash = values.password ? await hashPassword(values.password) : null;
     const outcome = await inTransaction(async (db) => {
-      const [[employee]] = await db.execute("SELECT id FROM users WHERE id = ? AND role = 'employee' FOR UPDATE", [id]);
+      const hasLoginEmailCols = await hasUsersColumn('login_email').catch(() => false);
+      const hasLoginMobileCols = await hasUsersColumn('login_mobile').catch(() => false);
+      const loginSelect = `${hasLoginEmailCols ? 'login_email,' : 'NULL AS login_email,'} ${hasLoginMobileCols ? 'login_mobile' : 'NULL AS login_mobile'}`;
+      const [[employee]] = await db.execute(`SELECT id, ${loginSelect} FROM users WHERE id = ? AND role = 'employee' FOR UPDATE`, [id]);
       if (!employee) return { status: 404, error: 'Employee not found' };
+      // An edit that changes login contacts must leave at least one (spec
+      // 0015 AC-5); edits omitting both may touch contactless legacy rows.
+      const loginChanged = values.loginEmail !== undefined || values.loginMobile !== undefined;
+      const nextLoginEmail = values.loginEmail !== undefined ? values.loginEmail : employee.login_email;
+      const nextLoginMobile = values.loginMobile !== undefined ? values.loginMobile : employee.login_mobile;
+      if (loginChanged && !nextLoginEmail && !nextLoginMobile) {
+        return { status: 400, error: 'Validation failed', details: { loginEmail: 'Add a login email or mobile number so the driver can sign in' } };
+      }
       const [services] = await db.execute('SELECT service_id FROM employee_services WHERE employee_id = ?', [id]);
       const currentServiceId = services.length === 1 ? services[0].service_id : null;
       const serviceId = values.serviceId ?? currentServiceId;
@@ -1251,6 +1478,14 @@ adminRouter.put('/employees/:id', superOnly, async (req, res, next) => {
         'password_hash = COALESCE(?, password_hash)'
       ];
       const updateParams = [values.displayName, values.phone, values.areaId, isActive, passwordHash];
+      if (values.loginEmail !== undefined && hasLoginEmailCols) {
+        assignments.push('login_email = ?');
+        updateParams.push(values.loginEmail);
+      }
+      if (values.loginMobile !== undefined && hasLoginMobileCols) {
+        assignments.push('login_mobile = ?');
+        updateParams.push(values.loginMobile);
+      }
       const hasLicenceCols = await hasUsersColumn('licence_number').catch(() => false);
       if (values.licenceNumber !== undefined && hasLicenceCols) {
         assignments.push('licence_number = ?');
@@ -1284,6 +1519,10 @@ adminRouter.put('/employees/:id', superOnly, async (req, res, next) => {
     const [employee] = await employeesFromRows(await query(`${await employeeSelectSql()} AND u.id = ?`, [id]));
     return res.json({ employee });
   } catch (error) {
+    const duplicate = duplicateEmployeeField(error);
+    if (duplicate && duplicate[0] !== 'username') {
+      return res.status(400).json({ error: 'Validation failed', details: { [duplicate[0]]: duplicate[1] } });
+    }
     if (error.code === 'ER_NO_REFERENCED_ROW_2') {
       return res.status(400).json({ error: 'Validation failed', details: { serviceIds: 'A selected service no longer exists' } });
     }
@@ -1293,26 +1532,104 @@ adminRouter.put('/employees/:id', superOnly, async (req, res, next) => {
 
 /* ---------- Areas ---------- */
 
-adminRouter.get('/areas', async (req, res, next) => {
-  try {
-    const rows = await query(
-      `SELECT a.id, a.name,
+// One repeatable-read transaction per catalog write (spec 0019):
+// PIN keys lock first in ascending order, then the area row. A
+// deadlock or lock timeout retries the whole transaction once; a
+// second contention answers 503 area_coverage_busy.
+async function catalogTransaction(fn) {
+  for (let attempt = 1; ; attempt += 1) {
+    const connection = await pool.getConnection();
+    try {
+      await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      await connection.beginTransaction();
+      const result = await fn(connection);
+      await connection.commit();
+      return result;
+    } catch (error) {
+      await connection.rollback().catch(() => {});
+      if (isLockContention(error)) {
+        if (attempt === 1) {
+          // Fall through: release and retry the whole transaction once.
+        } else {
+          const busy = new Error('Area coverage is busy. Try again.');
+          busy.code = 'area_coverage_busy';
+          throw busy;
+        }
+      } else {
+        throw error;
+      }
+    } finally {
+      connection.release();
+    }
+    await new Promise((resolve) => setTimeout(resolve, attempt * 10));
+  }
+}
+
+function areaCoverageBusy(res) {
+  return res.status(503).json({ error: 'Area coverage is busy. Try again.', code: 'area_coverage_busy' });
+}
+
+async function lockPostalCodes(db, codes) {
+  const owners = new Map();
+  for (const code of [...codes].sort()) {
+    const [[row]] = await db.execute(
+      'SELECT postal_code, area_id FROM area_postal_codes WHERE postal_code = ? FOR UPDATE', [code]
+    );
+    if (row) {
+      const [[area]] = await db.execute('SELECT name FROM areas WHERE id = ?', [row.area_id]);
+      owners.set(code, { area_id: row.area_id, area_name: area?.name ?? null });
+    }
+  }
+  return owners;
+}
+
+const AREA_COUNT_COLUMNS = `a.id, a.name,
          (SELECT COUNT(*) FROM users u WHERE u.area_id = a.id AND u.role = 'employee' AND u.is_active = 1) AS employees,
          (SELECT COUNT(*) FROM users u WHERE u.area_id = a.id AND u.role = 'employee') AS all_employees,
          (SELECT COUNT(*) FROM service_requests r WHERE r.area_id = a.id) AS requests,
-         (SELECT COUNT(*) FROM users u WHERE u.area_id = a.id AND u.role = 'customer') AS saved_areas
+         (SELECT COUNT(*) FROM users u WHERE u.area_id = a.id AND u.role = 'customer') AS saved_areas`;
+
+function areaPayloadFromRow(row, postalCodes) {
+  return {
+    id: row.id,
+    name: row.name,
+    postalCodes,
+    revision: Number(row.revision ?? 0),
+    employeeCount: Number(row.employees),
+    employees: Number(row.all_employees),
+    requestCount: Number(row.requests),
+    savedAreas: Number(row.saved_areas)
+  };
+}
+
+async function loadAreaPayload(id) {
+  const [row] = await query(
+    `SELECT ${AREA_COUNT_COLUMNS}, a.postal_coverage_revision AS revision FROM areas a WHERE a.id = ?`, [id]
+  );
+  if (!row) return null;
+  const codeRows = await query(
+    'SELECT postal_code FROM area_postal_codes WHERE area_id = ? ORDER BY postal_code ASC', [id]
+  );
+  return areaPayloadFromRow(row, codeRows.map((entry) => entry.postal_code));
+}
+
+adminRouter.get('/areas', async (req, res, next) => {
+  try {
+    const postalReady = await hasPostalSchema().catch(() => false);
+    const rows = await query(
+      `SELECT ${AREA_COUNT_COLUMNS}${postalReady ? ', a.postal_coverage_revision AS revision' : ', 0 AS revision'}
        FROM areas a ORDER BY a.name ASC`
     );
-    res.json({
-      areas: rows.map((row) => ({
-        id: row.id,
-        name: row.name,
-        employeeCount: Number(row.employees),
-        employees: Number(row.all_employees),
-        requestCount: Number(row.requests),
-        savedAreas: Number(row.saved_areas)
-      }))
-    });
+    const codesByArea = new Map();
+    if (postalReady) {
+      const codeRows = await query('SELECT postal_code, area_id FROM area_postal_codes ORDER BY postal_code ASC');
+      for (const entry of codeRows) {
+        const list = codesByArea.get(entry.area_id) ?? [];
+        list.push(entry.postal_code);
+        codesByArea.set(entry.area_id, list);
+      }
+    }
+    res.json({ areas: rows.map((row) => areaPayloadFromRow(row, codesByArea.get(row.id) ?? [])) });
   } catch (error) {
     next(error);
   }
@@ -1323,14 +1640,125 @@ adminRouter.post('/areas', superOnly, async (req, res, next) => {
   if (name.length < 2 || name.length > 80) {
     return res.status(400).json({ error: 'Validation failed', details: { name: 'Enter an area name' } });
   }
+  const checkedCodes = validatePostalCodes(req.body?.postalCodes);
+  if (!checkedCodes.ok) {
+    return res.status(400).json({ error: 'Validation failed', details: { postalCodes: checkedCodes.error } });
+  }
+  const codes = checkedCodes.codes;
   try {
-    if ((await query('SELECT id FROM areas WHERE name = ?', [name])).length) {
-      return res.status(400).json({ error: 'Validation failed', details: { name: 'That area already exists' } });
-    }
-    const result = await query('INSERT INTO areas (name) VALUES (?)', [name]);
-    await writeAudit(req, 'area.created', 'area', result.insertId, { name });
-    return res.status(201).json({ area: { id: result.insertId, name, employeeCount: 0, employees: 0, requestCount: 0, savedAreas: 0 } });
+    const outcome = await catalogTransaction(async (db) => {
+      const owners = await lockPostalCodes(db, codes);
+      const conflict = codes.find((code) => owners.has(code));
+      const [[duplicate]] = await db.execute('SELECT id FROM areas WHERE name = ? FOR UPDATE', [name]);
+      if (duplicate) return { status: 409, error: 'Validation failed', details: { name: 'That area already exists' } };
+      if (conflict) {
+        const owner = owners.get(conflict);
+        return {
+          status: 409,
+          error: 'Validation failed',
+          details: { postalCodes: `PIN code ${conflict} already belongs to ${owner.area_name ?? 'another area'}.` }
+        };
+      }
+      const [result] = await db.execute('INSERT INTO areas (name) VALUES (?)', [name]);
+      for (const code of codes) {
+        await db.execute('INSERT INTO area_postal_codes (postal_code, area_id) VALUES (?, ?)', [code, result.insertId]);
+      }
+      await writeAuditTx(db, req, 'area.created', 'area', result.insertId, { name, postalCodes: codes });
+      return { areaId: result.insertId };
+    });
+    if (outcome.status) return res.status(outcome.status).json({ error: outcome.error, details: outcome.details });
+    return res.status(201).json({ area: await loadAreaPayload(outcome.areaId) });
   } catch (error) {
+    if (error.code === 'area_coverage_busy') return areaCoverageBusy(res);
+    return next(error);
+  }
+});
+
+adminRouter.patch('/areas/:id', superOnly, async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Area not found' });
+  const body = req.body ?? {};
+  const nameSupplied = body.name !== undefined;
+  const name = nameSupplied ? String(body.name || '').trim() : null;
+  if (nameSupplied && (name.length < 2 || name.length > 80)) {
+    return res.status(400).json({ error: 'Validation failed', details: { name: 'Enter an area name' } });
+  }
+  const codesSupplied = body.postalCodes !== undefined;
+  const checkedCodes = codesSupplied ? validatePostalCodes(body.postalCodes) : null;
+  if (checkedCodes && !checkedCodes.ok) {
+    return res.status(400).json({ error: 'Validation failed', details: { postalCodes: checkedCodes.error } });
+  }
+  const expectedRevision = body.expectedRevision;
+  if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
+    return res.status(400).json({ error: 'Validation failed', details: { expectedRevision: 'Reload the area before saving.' } });
+  }
+  try {
+    const [initial] = await query(
+      'SELECT id, name, postal_coverage_revision AS revision FROM areas WHERE id = ?', [id]
+    );
+    if (!initial) return res.status(404).json({ error: 'Area not found' });
+    const initialCodes = (await query(
+      'SELECT postal_code FROM area_postal_codes WHERE area_id = ? ORDER BY postal_code ASC', [id]
+    )).map((row) => row.postal_code);
+    const desiredName = nameSupplied ? name : initial.name;
+    const desiredCodes = codesSupplied ? checkedCodes.codes : initialCodes;
+    const union = [...new Set([...initialCodes, ...desiredCodes])].sort();
+    const outcome = await catalogTransaction(async (db) => {
+      const owners = await lockPostalCodes(db, union);
+      const [[locked]] = await db.execute(
+        'SELECT id, name, postal_coverage_revision AS revision FROM areas WHERE id = ? FOR UPDATE', [id]
+      );
+      if (!locked) return { status: 404, error: 'Area not found' };
+      const currentCodes = (await db.execute(
+        'SELECT postal_code FROM area_postal_codes WHERE area_id = ? ORDER BY postal_code ASC', [id]
+      ))[0].map((row) => row.postal_code);
+      if (Number(locked.revision) !== Number(initial.revision) || Number(locked.revision) !== expectedRevision) {
+        return {
+          status: 409,
+          code: 'area_coverage_changed',
+          error: 'This area changed since you opened it. Review the current codes before saving.',
+          area: { id: locked.id, name: locked.name, postalCodes: currentCodes, revision: Number(locked.revision) }
+        };
+      }
+      const conflict = desiredCodes.find((code) => owners.get(code) && Number(owners.get(code).area_id) !== id);
+      if (conflict) {
+        const owner = owners.get(conflict);
+        return {
+          status: 409,
+          error: 'Validation failed',
+          details: { postalCodes: `PIN code ${conflict} already belongs to ${owner.area_name ?? 'another area'}.` }
+        };
+      }
+      if (desiredName !== locked.name) {
+        const [[duplicate]] = await db.execute(
+          'SELECT id FROM areas WHERE name = ? AND id <> ? FOR UPDATE', [desiredName, id]
+        );
+        if (duplicate) return { status: 409, error: 'Validation failed', details: { name: 'That area already exists' } };
+      }
+      await db.execute(
+        'UPDATE areas SET name = ?, postal_coverage_revision = postal_coverage_revision + 1 WHERE id = ?',
+        [desiredName, id]
+      );
+      for (const code of currentCodes.filter((entry) => !desiredCodes.includes(entry))) {
+        await db.execute('DELETE FROM area_postal_codes WHERE postal_code = ? AND area_id = ?', [code, id]);
+      }
+      for (const code of desiredCodes.filter((entry) => !currentCodes.includes(entry))) {
+        await db.execute('INSERT INTO area_postal_codes (postal_code, area_id) VALUES (?, ?)', [code, id]);
+      }
+      await writeAuditTx(db, req, 'area.updated', 'area', id, { name: desiredName, postalCodes: desiredCodes });
+      return { areaId: id };
+    });
+    if (outcome.status) {
+      return res.status(outcome.status).json({
+        error: outcome.error,
+        ...(outcome.code && { code: outcome.code }),
+        ...(outcome.details && { details: outcome.details }),
+        ...(outcome.area && { area: outcome.area })
+      });
+    }
+    return res.json({ area: await loadAreaPayload(outcome.areaId) });
+  } catch (error) {
+    if (error.code === 'area_coverage_busy') return areaCoverageBusy(res);
     return next(error);
   }
 });
@@ -1339,11 +1767,33 @@ adminRouter.delete('/areas/:id', superOnly, async (req, res, next) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(404).json({ error: 'Area not found' });
   try {
+    const [initial] = await query(
+      'SELECT id, name, postal_coverage_revision AS revision FROM areas WHERE id = ?', [id]
+    );
+    if (!initial) return res.status(404).json({ error: 'Area not found' });
+    const initialCodes = (await query(
+      'SELECT postal_code FROM area_postal_codes WHERE area_id = ? ORDER BY postal_code ASC', [id]
+    )).map((row) => row.postal_code);
     // AUD-041: an area still referenced by employees, bookings, or saved
     // customer areas cannot be deleted; nothing is silently unlinked.
-    const outcome = await inTransaction(async (db) => {
-      const [[area]] = await db.execute('SELECT id, name FROM areas WHERE id = ? FOR UPDATE', [id]);
-      if (!area) return { status: 404, error: 'Area not found' };
+    // Spec 0019 lock order: PIN keys first, then the area row.
+    const outcome = await catalogTransaction(async (db) => {
+      await lockPostalCodes(db, initialCodes);
+      const [[locked]] = await db.execute(
+        'SELECT id, name, postal_coverage_revision AS revision FROM areas WHERE id = ? FOR UPDATE', [id]
+      );
+      if (!locked) return { status: 404, error: 'Area not found' };
+      if (Number(locked.revision) !== Number(initial.revision)) {
+        const currentCodes = (await db.execute(
+          'SELECT postal_code FROM area_postal_codes WHERE area_id = ? ORDER BY postal_code ASC', [id]
+        ))[0].map((row) => row.postal_code);
+        return {
+          status: 409,
+          code: 'area_coverage_changed',
+          error: 'This area changed since you opened it. Review the current codes before saving.',
+          area: { id: locked.id, name: locked.name, postalCodes: currentCodes, revision: Number(locked.revision) }
+        };
+      }
       const [[counts]] = await db.execute(
         `SELECT
            (SELECT COUNT(*) FROM users u WHERE u.area_id = ? AND u.role = 'employee') AS employees,
@@ -1364,16 +1814,20 @@ adminRouter.delete('/areas/:id', superOnly, async (req, res, next) => {
         };
       }
       await db.execute('DELETE FROM areas WHERE id = ?', [id]);
-      return { deleted: true, name: area.name };
+      await writeAuditTx(db, req, 'area.deleted', 'area', id, { name: locked.name });
+      return { deleted: true, name: locked.name };
     });
     if (outcome?.error) {
-      return res.status(outcome.status).json(
-        outcome.counts ? { error: outcome.error, counts: outcome.counts } : { error: outcome.error }
-      );
+      return res.status(outcome.status).json({
+        error: outcome.error,
+        ...(outcome.code && { code: outcome.code }),
+        ...(outcome.counts && { counts: outcome.counts }),
+        ...(outcome.area && { area: outcome.area })
+      });
     }
-    await writeAudit(req, 'area.deleted', 'area', id, { name: outcome.name });
     return res.json({ ok: true });
   } catch (error) {
+    if (error.code === 'area_coverage_busy') return areaCoverageBusy(res);
     return next(error);
   }
 });

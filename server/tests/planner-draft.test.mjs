@@ -59,7 +59,7 @@ it('AC-1/AC-2 (0013): structured mode puts Plan your trip before Location and dr
   assert.equal(where.asksVehicle, false);
   assert.equal(where.asksArea, true);
   assert.deepEqual(where.fields, [], 'the planner owns the pickup and destination input');
-  assert.deepEqual(where.keys, ['areaId']);
+  assert.deepEqual(where.keys, ['areaId', 'pickupAreaText']);
 
   const details = steps[3];
   assert.deepEqual(details.fields.map(({ key, label }) => ({ key, label })), [
@@ -532,7 +532,7 @@ it('spec 0013: firstBlockingStep prioritizes Plan over Location and evaluates on
 
   // Complete vehicle + incomplete/pending Location -> Location blocks.
   const locationBroken = firstBlockingStep(steps, {
-    service, areas, areaId: '1', quantity: 2,
+    service, areas, areaId: '1', pickupAreaText: 'Test Area', quantity: 2,
     vehicle: completeVehicle,
     driver: { ...baseDriver, pending: ['timing'], trip: { pickupAddress: 'A', destination: 'B' } },
     rider: { kind: RIDER_SELF }, accountPhone: '+91 90000 00001'
@@ -541,7 +541,7 @@ it('spec 0013: firstBlockingStep prioritizes Plan over Location and evaluates on
 
   // Hidden schedule date/time when timing is pickup_now must not block.
   const pickupNowWithHiddenSchedule = firstBlockingStep(steps, {
-    service, areas, areaId: '1', quantity: 2,
+    service, areas, areaId: '1', pickupAreaText: 'Test Area', quantity: 2,
     answers: { transmission: 'Manual' },
     vehicle: completeVehicle,
     driver: {
@@ -555,7 +555,7 @@ it('spec 0013: firstBlockingStep prioritizes Plan over Location and evaluates on
 
   // Switching back to schedule activates schedule validation.
   const scheduledEmpty = firstBlockingStep(steps, {
-    service, areas, areaId: '1', quantity: 2,
+    service, areas, areaId: '1', pickupAreaText: 'Test Area', quantity: 2,
     answers: { transmission: 'Manual' },
     vehicle: completeVehicle,
     driver: {

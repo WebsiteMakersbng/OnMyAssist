@@ -121,12 +121,14 @@ export async function loadAvailabilityWindows(employeeId, executor = null) {
 
 // A window covers `now` when the IST weekday matches, the IST time is in
 // [start, end), and the area matches (null window area = every area).
-export function windowCoversNow(windows, areaId, now = new Date()) {
+// Approved pickup exceptions (spec 0017) keep the day and time rules but
+// skip the window area.
+export function windowCoversNow(windows, areaId, now = new Date(), ignoreWindowArea = false) {
   if (!windows?.length) return false;
   const { weekday, time } = istNowParts(now);
   return windows.some((window) => window.weekday === weekday
     && time >= window.startTime && time < window.endTime
-    && (window.areaId == null || String(window.areaId) === String(areaId ?? '')));
+    && (ignoreWindowArea || window.areaId == null || String(window.areaId) === String(areaId ?? '')));
 }
 
 export const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -150,7 +152,7 @@ export function nextOfferableLabel(windows, now = new Date()) {
 // Offerable = online for the service AND (no windows configured OR a
 // window covers now for this area). `executor` is a transaction connection
 // when called inside dispatch; plain queries otherwise.
-export async function isOfferable(employeeId, serviceId, areaId, { executor = null, now = new Date() } = {}) {
+export async function isOfferable(employeeId, serviceId, areaId, { executor = null, now = new Date(), ignoreWindowArea = false } = {}) {
   const run = executor
     ? (sql, params) => executor.execute(sql, params).then(([rows]) => rows)
     : (sql, params) => query(sql, params);
@@ -162,7 +164,7 @@ export async function isOfferable(employeeId, serviceId, areaId, { executor = nu
   if (!rows[0]?.is_online) return false;
   const windows = await loadAvailabilityWindows(employeeId, executor).catch(() => null);
   if (!windows || windows.length === 0) return true;
-  return windowCoversNow(windows, areaId, now);
+  return windowCoversNow(windows, areaId, now, ignoreWindowArea);
 }
 
 // --- Trip OTP (AUD-052) ---

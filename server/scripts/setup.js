@@ -7,6 +7,7 @@ import { pool } from '../src/db.js';
 import { hashPassword } from '../src/auth.js';
 import { demoSeedEnabled, resolveAdminSeedPassword } from '../src/demo-seed.js';
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../../shared/account.mjs';
+import { defaultDemoHiringFields } from '../../shared/hiring.mjs';
 import { DRIVER_ASSIST_SLUG } from '../src/driver-booking.js';
 import { inTransaction } from '../src/requests.js';
 
@@ -374,6 +375,7 @@ async function migrate() {
     ['request_assignments', 'arrived_at', 'DATETIME(6) NULL'],
     ['request_assignments', 'started_at', 'DATETIME(6) NULL'],
     ['request_assignments', 'completed_at', 'DATETIME(6) NULL'],
+    ['request_assignments', 'is_favorite_priority', 'TINYINT(1) NOT NULL DEFAULT 0'],
     ['service_requests', 'trip_otp_hash', 'CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL'],
     ['service_requests', 'trip_otp_code', 'VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NULL'],
     ['service_requests', 'trip_otp_expires_at', 'DATETIME(6) NULL']
@@ -418,15 +420,128 @@ async function migrate() {
   ]) {
     await pool.query(statement);
   }
+  await pool.query('SELECT 1');
   console.log('Ensured ratings and customer_favourites tables');
+
+  // Employee job applications (spec 0014): ensure hiring tables exist on
+  // existing databases (also created by schema.sql on fresh setup).
+  for (const statement of [
+    `CREATE TABLE IF NOT EXISTS hiring_jobs (
+       id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+       title VARCHAR(160) NOT NULL,
+       description TEXT NOT NULL,
+       status ENUM('open', 'closed') NOT NULL DEFAULT 'closed',
+       service_id INT UNSIGNED NOT NULL,
+       revision INT UNSIGNED NOT NULL DEFAULT 1,
+       fields JSON NOT NULL,
+       demo_key VARCHAR(64) NULL,
+       created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+       updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+       PRIMARY KEY (id),
+       UNIQUE KEY uq_hiring_jobs_demo_key (demo_key),
+       KEY idx_hiring_jobs_status (status, id),
+       CONSTRAINT fk_hiring_jobs_service FOREIGN KEY (service_id) REFERENCES services (id) ON DELETE RESTRICT
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS hiring_applications (
+       id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+       job_id INT UNSIGNED NOT NULL,
+       submitted_revision INT UNSIGNED NOT NULL,
+       job_title_snapshot VARCHAR(160) NOT NULL,
+       original_service_id INT UNSIGNED NULL,
+       original_service_label VARCHAR(120) NOT NULL,
+       fields_snapshot JSON NOT NULL,
+       applicant_name VARCHAR(120) NULL,
+       mobile_digits VARCHAR(20) CHARACTER SET ascii COLLATE ascii_bin NULL,
+       mobile_display VARCHAR(32) NULL,
+       email_normalized VARCHAR(190) NULL,
+       pending_mobile_key VARCHAR(20) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (IF(state = 'pending', mobile_digits, NULL)) STORED,
+       pending_email_key VARCHAR(190) GENERATED ALWAYS AS (IF(state = 'pending', email_normalized, NULL)) STORED,
+       answers JSON NULL,
+       state ENUM('pending', 'approved', 'rejected', 'expired') NOT NULL DEFAULT 'pending',
+       submitted_at DATETIME(6) NOT NULL,
+       expires_at DATETIME(6) NOT NULL,
+       closed_at DATETIME(6) NULL,
+       reviewer_id INT UNSIGNED NULL,
+       approved_service_id INT UNSIGNED NULL,
+       employee_id INT UNSIGNED NULL,
+       approval_notification_id INT UNSIGNED NULL,
+       documents_purged_at DATETIME(6) NULL,
+       personal_data_purged_at DATETIME(6) NULL,
+       PRIMARY KEY (id),
+       UNIQUE KEY uq_hiring_app_pending_mobile (job_id, pending_mobile_key),
+       UNIQUE KEY uq_hiring_app_pending_email (job_id, pending_email_key),
+       UNIQUE KEY uq_hiring_app_employee (employee_id),
+       KEY idx_hiring_app_state_expires (state, expires_at),
+       KEY idx_hiring_app_closed_docs (state, documents_purged_at, closed_at),
+       KEY idx_hiring_app_closed_personal (state, personal_data_purged_at, closed_at),
+       KEY idx_hiring_app_job_state (job_id, state, submitted_at),
+       CONSTRAINT fk_hiring_app_job FOREIGN KEY (job_id) REFERENCES hiring_jobs (id) ON DELETE CASCADE,
+       CONSTRAINT fk_hiring_app_orig_service FOREIGN KEY (original_service_id) REFERENCES services (id) ON DELETE SET NULL,
+       CONSTRAINT fk_hiring_app_reviewer FOREIGN KEY (reviewer_id) REFERENCES users (id) ON DELETE SET NULL,
+       CONSTRAINT fk_hiring_app_appr_service FOREIGN KEY (approved_service_id) REFERENCES services (id) ON DELETE SET NULL,
+       CONSTRAINT fk_hiring_app_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE SET NULL
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS hiring_application_documents (
+       id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+       application_id INT UNSIGNED NOT NULL,
+       field_id VARCHAR(64) NOT NULL,
+       field_label VARCHAR(120) NOT NULL,
+       safe_filename VARCHAR(255) NOT NULL,
+       media_type VARCHAR(64) NOT NULL,
+       byte_count INT UNSIGNED NOT NULL,
+       sha256_digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+       contents MEDIUMBLOB NOT NULL,
+       created_at DATETIME(6) NOT NULL,
+       PRIMARY KEY (id),
+       UNIQUE KEY uq_hiring_doc_app_field (application_id, field_id),
+       CONSTRAINT fk_hiring_doc_app FOREIGN KEY (application_id) REFERENCES hiring_applications (id) ON DELETE CASCADE
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS hiring_contact_verifications (
+       id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+       job_id INT UNSIGNED NOT NULL,
+       attempt_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+       channel ENUM('mobile', 'email') NOT NULL,
+       destination VARCHAR(190) NOT NULL,
+       code_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+       expires_at DATETIME(6) NOT NULL,
+       attempts INT UNSIGNED NOT NULL DEFAULT 0,
+       verified_at DATETIME(6) NULL,
+       consumed_at DATETIME(6) NULL,
+       send_count INT UNSIGNED NOT NULL DEFAULT 1,
+       last_sent_at DATETIME(6) NOT NULL,
+       created_at DATETIME(6) NOT NULL,
+       PRIMARY KEY (id),
+       UNIQUE KEY uq_hiring_verif_scope (job_id, attempt_key, channel),
+       KEY idx_hiring_verif_expires (expires_at),
+       CONSTRAINT fk_hiring_verif_job FOREIGN KEY (job_id) REFERENCES hiring_jobs (id) ON DELETE CASCADE
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS hiring_submission_attempts (
+       id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+       job_id INT UNSIGNED NOT NULL,
+       attempt_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+       payload_digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+       application_id INT UNSIGNED NOT NULL,
+       response_status SMALLINT UNSIGNED NOT NULL DEFAULT 201,
+       response_body JSON NOT NULL,
+       created_at DATETIME(6) NOT NULL,
+       PRIMARY KEY (id),
+       UNIQUE KEY uq_hiring_attempt (job_id, attempt_key),
+       KEY idx_hiring_attempt_app (application_id),
+       CONSTRAINT fk_hiring_attempt_job FOREIGN KEY (job_id) REFERENCES hiring_jobs (id) ON DELETE CASCADE,
+       CONSTRAINT fk_hiring_attempt_app FOREIGN KEY (application_id) REFERENCES hiring_applications (id) ON DELETE CASCADE
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  ]) {
+    await pool.query(statement);
+  }
+  console.log('Ensured hiring job application tables');
 }
 
 const demoAreas = ['Banjara Hills', 'Jubilee Hills', 'Gachibowli', 'Madhapur', 'Secunderabad'];
 
 const demoEmployees = [
-  { username: 'employee', password: 'employee123', displayName: 'Demo Employee', phone: '+91 90000 11111', area: 'Banjara Hills' },
-  { username: 'ravi', password: 'ravi123', displayName: 'Ravi Kumar', phone: '+91 90000 22222', area: 'Gachibowli' },
-  { username: 'sana', password: 'sana123', displayName: 'Sana Begum', phone: '+91 90000 33333', area: 'Jubilee Hills' }
+  { username: 'employee', password: 'employee123', displayName: 'Demo Employee', phone: '+91 90000 11111', loginMobile: '9000011111', area: 'Banjara Hills' },
+  { username: 'ravi', password: 'ravi123', displayName: 'Ravi Kumar', phone: '+91 90000 22222', loginMobile: '9000022222', area: 'Gachibowli' },
+  { username: 'sana', password: 'sana123', displayName: 'Sana Begum', phone: '+91 90000 33333', loginMobile: '9000033333', area: 'Jubilee Hills' }
 ];
 
 async function columnsOf(table) {
@@ -498,6 +613,76 @@ async function migrateStaff() {
       'ALTER TABLE service_requests ADD COLUMN updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at'
     );
   }
+  // Driver preference (spec 0016): favorite dispatch phase, shared
+  // deadline, and Open jobs release time. Null state keeps ordinary and
+  // older bookings on their existing path; no backfill.
+  for (const [column, definition] of [
+    ['favorite_dispatch_state', "ENUM('waiting', 'priority', 'open', 'finished') NULL"],
+    ['favorite_dispatch_expires_at', 'DATETIME(6) NULL'],
+    ['favorite_dispatch_opened_at', 'DATETIME(6) NULL']
+  ]) {
+    if (!requests.has(column)) {
+      await pool.query(`ALTER TABLE service_requests ADD COLUMN ${column} ${definition}`);
+      console.log(`Added service_requests.${column}`);
+    }
+  }
+  const [[{ dispatchIndex }]] = await pool.query(
+    `SELECT COUNT(*) AS dispatchIndex FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'service_requests' AND INDEX_NAME = 'idx_requests_favorite_dispatch'`,
+    [config.db.database]
+  );
+  if (!Number(dispatchIndex)) {
+    await pool.query(
+      'ALTER TABLE service_requests ADD KEY idx_requests_favorite_dispatch (favorite_dispatch_state, favorite_dispatch_expires_at, id)'
+    );
+    console.log('Added idx_requests_favorite_dispatch');
+  }
+  // Typed pickup coverage review (spec 0017): the trimmed unmatched
+  // area text plus its staff decision. Null state keeps ordinary and
+  // older bookings on their existing routing; no backfill.
+  for (const [column, definition] of [
+    ['pickup_area_text', 'VARCHAR(120) NULL'],
+    ['pickup_coverage_state', "ENUM('pending', 'approved', 'declined') NULL"]
+  ]) {
+    if (!requests.has(column)) {
+      await pool.query(`ALTER TABLE service_requests ADD COLUMN ${column} ${definition}`);
+      console.log(`Added service_requests.${column}`);
+    }
+  }
+  const [[{ coverageIndex }]] = await pool.query(
+    `SELECT COUNT(*) AS coverageIndex FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'service_requests' AND INDEX_NAME = 'idx_requests_pickup_coverage'`,
+    [config.db.database]
+  );
+  if (!Number(coverageIndex)) {
+    await pool.query(
+      'ALTER TABLE service_requests ADD KEY idx_requests_pickup_coverage (pickup_coverage_state, status, id)'
+    );
+    console.log('Added idx_requests_pickup_coverage');
+  }
+  // PIN-code coverage (spec 0019): the verified code saved on PIN
+  // mode bookings, the per-area code mapping, and the admin edit
+  // revision. Existing rows keep null codes and zero revisions.
+  if (!requests.has('pickup_postal_code')) {
+    await pool.query(
+      'ALTER TABLE service_requests ADD COLUMN pickup_postal_code CHAR(6) CHARACTER SET ascii COLLATE ascii_bin NULL AFTER pickup_coverage_state'
+    );
+    console.log('Added service_requests.pickup_postal_code');
+  }
+  const areaColumns = await columnsOf('areas');
+  if (!areaColumns.has('postal_coverage_revision')) {
+    await pool.query('ALTER TABLE areas ADD COLUMN postal_coverage_revision INT UNSIGNED NOT NULL DEFAULT 0 AFTER name');
+    console.log('Added areas.postal_coverage_revision');
+  }
+  await pool.query(
+    `CREATE TABLE IF NOT EXISTS area_postal_codes (
+       postal_code CHAR(6) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+       area_id INT UNSIGNED NOT NULL,
+       PRIMARY KEY (postal_code),
+       KEY idx_area_postal_codes_area (area_id),
+       CONSTRAINT fk_area_postal_codes_area FOREIGN KEY (area_id) REFERENCES areas (id) ON DELETE CASCADE
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
 
   const tripContacts = await columnsOf('customer_trip_contacts');
   if (!tripContacts.has('updated_at')) {
@@ -555,14 +740,14 @@ async function migrateStaff() {
   const [[driverService]] = await pool.execute('SELECT id FROM services WHERE slug = ?', [DRIVER_ASSIST_SLUG]);
   for (const employee of demoEmployees) {
     const [[area]] = await pool.query('SELECT id FROM areas WHERE name = ?', [employee.area]);
-    const [[existing]] = await pool.query('SELECT id, password_hash, area_id FROM users WHERE username = ?', [employee.username]);
+    const [[existing]] = await pool.query('SELECT id, password_hash, area_id, login_email, login_mobile FROM users WHERE username = ?', [employee.username]);
     if (!existing) {
       const passwordHash = await hashPassword(employee.password);
       await inTransaction(async (db) => {
         const [result] = await db.execute(
-          `INSERT INTO users (username, password_hash, role, display_name, phone, area_id, must_change_password)
-           VALUES (?, ?, 'employee', ?, ?, ?, 1)`,
-          [employee.username, passwordHash, employee.displayName, employee.phone, area?.id ?? null]
+          `INSERT INTO users (username, password_hash, role, display_name, phone, area_id, login_mobile, must_change_password)
+           VALUES (?, ?, 'employee', ?, ?, ?, ?, 1)`,
+          [employee.username, passwordHash, employee.displayName, employee.phone, area?.id ?? null, employee.loginMobile]
         );
         await db.execute('INSERT INTO employee_services (employee_id, service_id) VALUES (?, ?)',
           [result.insertId, driverService.id]);
@@ -576,6 +761,28 @@ async function migrateStaff() {
         existing.id
       ]);
       console.log('Gave the demo employee an area and the password employee123');
+    }
+    // Existing demo databases: fill the seeded login mobile where the row
+    // has no login contact yet, preserving password and first-sign-in state.
+    // A fixture number already held by another account is left intact.
+    if (existing && !existing.login_email && !existing.login_mobile) {
+      const [[holder]] = await pool.query('SELECT id FROM users WHERE login_mobile = ? AND id <> ?', [
+        employee.loginMobile, existing.id
+      ]);
+      if (holder) {
+        console.log(`Demo employee ${employee.username} login mobile ${employee.loginMobile} is already held by account ${holder.id}; left unchanged`);
+      } else {
+        try {
+          await pool.execute(
+            'UPDATE users SET login_mobile = ? WHERE id = ? AND login_email IS NULL AND login_mobile IS NULL',
+            [employee.loginMobile, existing.id]
+          );
+          console.log(`Set login mobile for demo employee ${employee.username}`);
+        } catch (error) {
+          if (error.code !== 'ER_DUP_ENTRY') throw error;
+          console.log(`Demo employee ${employee.username} login mobile ${employee.loginMobile} conflicts with another account; left unchanged`);
+        }
+      }
     }
   }
 }
@@ -661,6 +868,31 @@ async function seed() {
   await seedPausedServices();
 }
 
+async function seedHiringDemo() {
+  if (!demoSeed) {
+    console.log('Demo hiring job seeding skipped (set DEMO_SEED=true outside production to enable)');
+    return;
+  }
+  const [[driverService]] = await pool.execute('SELECT id FROM services WHERE slug = ?', [DRIVER_ASSIST_SLUG]);
+  if (!driverService) return;
+  const [[existing]] = await pool.execute('SELECT id FROM hiring_jobs WHERE demo_key = ?', ['driver-assist-demo']);
+  if (existing) {
+    console.log('Demo hiring job seed skipped, driver-assist-demo already present');
+    return;
+  }
+  await pool.execute(
+    `INSERT INTO hiring_jobs (title, description, status, service_id, revision, fields, demo_key)
+     VALUES (?, ?, 'open', ?, 1, ?, 'driver-assist-demo')`,
+    [
+      'Driver Assist Driver',
+      'Drive customers safely in their own cars across Hyderabad. Verify your mobile and email, share your experience, and upload your driving licence.',
+      driverService.id,
+      JSON.stringify(defaultDemoHiringFields())
+    ]
+  );
+  console.log('Seeded open demo hiring job (driver-assist-demo)');
+}
+
 async function seedUsers() {
   if (demoSeed) {
     const [rows] = await pool.query('SELECT COUNT(*) AS count FROM users');
@@ -711,6 +943,7 @@ try {
   await runSchema();
   await migrate();
   await seed();
+  await seedHiringDemo();
   await seedUsers();
   await migrateStaff();
 } catch (error) {

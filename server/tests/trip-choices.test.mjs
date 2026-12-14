@@ -510,8 +510,10 @@ describe('Driver Assist trip choices and rider details (spec 0002)', () => {
     const payload = tripPayload(await publicDriver(), {
       timing: 'schedule', schedule: pickup, tripType: 'round_trip', return: dayAfter
     });
+    delete payload.driverBooking.trip.destination;
     const saved = (await submitBooking({ ...payload, ...(await preflight(payload)) }, 201)).request;
     assert.equal(saved.driverBookingSnapshot.trip.returnAt, utcOf(dayAfter));
+    assert.equal(saved.driverBookingSnapshot.trip.destination, undefined);
 
     // A pickup now request needs a return in the future at submission.
     const pastReturn = splitLocal(toLocal(fromLocal(`${tripPickupWindow().date}T00:00`) - 24 * 3600_000));
@@ -815,6 +817,13 @@ describe('Driver Assist trip choices and rider details (spec 0002)', () => {
       if (outage) return Promise.resolve(new Response(null, { status: 429 }));
       if (url.pathname.endsWith('/reverse')) {
         assert.equal(url.searchParams.get('lon'), '0');
+        assert.equal(url.searchParams.get('addressdetails'), '1');
+        if (url.searchParams.get('lat') === '1') {
+          return Promise.resolve(Response.json({
+            display_name: 'Test gate, Panjagutta, Hyderabad',
+            address: { neighbourhood: ' ', suburb: ' Panjagutta ', city: 'Hyderabad' }
+          }));
+        }
         return Promise.resolve(new Response(null, { status: 404 }));
       }
       assert.equal(url.searchParams.get('q'), 'Test gate');
@@ -825,7 +834,8 @@ describe('Driver Assist trip choices and rider details (spec 0002)', () => {
       return Promise.resolve(Response.json([
         { display_place: 'Other gate', display_name: 'Other gate, Hyderabad', lat: '17', lon: '78' },
         { display_name: 'Malformed point', lat: '', lon: '78' },
-        { display_name: 'Local gate, Hyderabad', lat: '0', lon: '78', address: { suburb: ' TEST   Area ' } }
+        { display_name: 'Local gate, Hyderabad', lat: '0', lon: '78',
+          class: 'place', type: 'suburb', address: { name: 'Local gate', suburb: ' TEST   Area ' } }
       ]));
     });
 
@@ -833,8 +843,8 @@ describe('Driver Assist trip choices and rider details (spec 0002)', () => {
       method: 'POST', body: { serviceId: state.driverId, ...body }
     });
     const lookup = await postPickup('search', 200, { areaId, query: ' Test gate ' });
-    const local = { label: 'Local gate, Hyderabad', address: 'Local gate, Hyderabad', lat: 0, lng: 78 };
-    const other = { label: 'Other gate', address: 'Other gate, Hyderabad', lat: 17, lng: 78 };
+    const local = { label: 'Local gate, Hyderabad', address: 'Local gate, Hyderabad', lat: 0, lng: 78, areaNames: ['Local gate', 'TEST   Area'] };
+    const other = { label: 'Other gate', address: 'Other gate, Hyderabad', lat: 17, lng: 78, areaNames: [] };
     assert.equal(lookup.headers.get('cache-control'), 'no-store');
     assert.deepEqual(lookup.data.results, [local, other]);
     assert.deepEqual((await postPickup('search', 200, { query: 'Test gate' })).data.results, [other, local]);
@@ -872,8 +882,11 @@ describe('Driver Assist trip choices and rider details (spec 0002)', () => {
     await saveSettings((settings) => ({ ...settings, mapPickup: { enabled: true, pinRequired: false } }));
 
     outage = false;
-    for (let index = 0; index < 24; index += 1) {
-      assert.deepEqual((await postPickup('reverse', 200, { lat: 0, lng: 0 })).data, { address: null });
+    assert.deepEqual((await postPickup('reverse', 200, { lat: 1, lng: 0 })).data, {
+      address: 'Test gate, Panjagutta, Hyderabad', areaNames: ['Panjagutta']
+    });
+    for (let index = 0; index < 23; index += 1) {
+      assert.deepEqual((await postPickup('reverse', 200, { lat: 0, lng: 0 })).data, { address: null, areaNames: [] });
     }
     const limited = await postPickup('search', 429, { query: 'Test gate' });
     assert.ok(Number(limited.headers.get('retry-after')) > 0);

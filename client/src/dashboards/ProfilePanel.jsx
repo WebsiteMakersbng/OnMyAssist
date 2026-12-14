@@ -1,6 +1,5 @@
 import { t, useLocale } from '../i18n.js';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import './admin.css';
@@ -212,16 +211,17 @@ function NotificationPrefs({ user }) {
       </p>
       {error && <p className="alert" role="alert">{error}</p>}
       {status && <p className="alert profile-alert--ok" role="status">{status}</p>}
-      {NOTIFY_TYPE_OPTIONS.map(([key, label]) => checkbox('types', key, label))}
-      {NOTIFY_CHANNEL_OPTIONS.map(([key, label]) => checkbox('channels', key, label))}
+      <div className="profile-notify-grid">
+        {NOTIFY_TYPE_OPTIONS.map(([key, label]) => checkbox('types', key, label))}
+        {NOTIFY_CHANNEL_OPTIONS.map(([key, label]) => checkbox('channels', key, label))}
+      </div>
     </>
   );
 }
 
 export default function ProfilePanel({ user }) {
   useLocale();
-  const { token, signOut, refreshAccount } = useAuth();
-  const navigate = useNavigate();
+  const { token, refreshAccount } = useAuth();
   const [form, setForm] = useState({
     displayName: user?.displayName || '',
     phone: user?.phone || '',
@@ -232,10 +232,6 @@ export default function ProfilePanel({ user }) {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [pending, setPending] = useState(false);
-  const [closeOpen, setCloseOpen] = useState(false);
-  const [closePassword, setClosePassword] = useState('');
-  const [closeError, setCloseError] = useState('');
-  const [closing, setClosing] = useState(false);
 
   const update = (field) => (event) => {
     setForm((current) => ({ ...current, [field]: event.target.value }));
@@ -269,32 +265,19 @@ export default function ProfilePanel({ user }) {
     }
   }
 
-  async function closeAccount(event) {
-    event.preventDefault();
-    setClosing(true);
-    setCloseError('');
-    try {
-      await api('/auth/close-account', {
-        method: 'POST',
-        ...(token ? { token } : {}),
-        body: JSON.stringify({ password: closePassword })
-      });
-      signOut();
-      navigate('/login', { replace: true });
-    } catch (submitError) {
-      setCloseError(firstError(submitError));
-      setClosing(false);
-    }
-  }
-
   const fieldError = (field) => details?.[field];
+  const initials = (user?.displayName || user?.username || '?').trim().split(/\s+/).slice(0, 2)
+    .map((word) => word[0]).join('').toUpperCase() || '?';
 
   return (
     <section className="dash-section profile-section" aria-label={t('profile.yourProfile')}>
       <div className="admin-panel profile-panel">
-        <div className="admin-panel__head">
-          <h2>{t('profile.yourProfile')}</h2>
-          <p>{t('profile.accountText')}</p>
+        <div className="admin-panel__head profile-head">
+          <span className="profile-avatar" aria-hidden="true">{initials}</span>
+          <div>
+            <h2>{t('profile.yourProfile')}</h2>
+            <p>{t('profile.accountText')}</p>
+          </div>
         </div>
 
         <dl className="profile-details">
@@ -395,44 +378,6 @@ export default function ProfilePanel({ user }) {
         <ChangePasswordForm idPrefix="profile" />
 
         <NotificationPrefs user={user} />
-
-        <h3 className="profile-subhead">{t('profile.closeAccount')}</h3>
-        <p className="hint">
-          {t('profile.closeAccountText')}
-        </p>
-        {!closeOpen ? (
-          <button type="button" className="btn btn--ghost profile-close-btn" onClick={() => setCloseOpen(true)}>
-            {t('profile.closeMyAccount')}
-          </button>
-        ) : (
-          <form onSubmit={closeAccount} noValidate className="profile-form profile-close-form">
-            {closeError && <p className="alert" role="alert">{closeError}</p>}
-            <div className="field">
-              <label htmlFor="profile-close-password">{t('profile.enterPasswordConfirm')}</label>
-              <input
-                id="profile-close-password"
-                type="password"
-                autoComplete="current-password"
-                value={closePassword}
-                onChange={(event) => setClosePassword(event.target.value)}
-                required
-              />
-            </div>
-            <div className="profile-close-actions">
-              <button type="submit" className="btn profile-danger-btn" disabled={closing}>
-                {closing ? t('profile.closing') : t('profile.confirmClose')}
-              </button>
-              <button
-                type="button"
-                className="btn btn--ghost"
-                disabled={closing}
-                onClick={() => { setCloseOpen(false); setClosePassword(''); setCloseError(''); }}
-              >
-                {t('profile.keepMyAccount')}
-              </button>
-            </div>
-          </form>
-        )}
       </div>
     </section>
   );

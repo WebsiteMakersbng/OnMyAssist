@@ -18,7 +18,12 @@ import {
   tripOtpMatches, windowCoversNow
 } from '../availability.js';
 import { applyCollection } from '../driver-payment-state.js';
+import {
+  closePriorityOffersTx, expireFavoriteWindowTx, hasFavoriteDispatchColumns,
+  hasFavoritePriorityColumn, openFavoriteWindowTx, sweepFavoriteDispatch
+} from '../favorite-dispatch.js';
 import { commissionFor, driverShareFor, payoutColumns, platformCommissionPercent } from '../payout-core.js';
+import { coverageBlocksDispatch, hasPickupCoverageColumns, isApprovedException } from '../pickup-coverage.js';
 import { hasRatingsTable, ratingSummary } from '../user-depth.js';
 import {
   hasRequestLocationsTable, LOCATION_SHARING_STATUSES, locationFromRow, validateLocationBody
@@ -102,7 +107,9 @@ employeeRouter.get('/assignments', async (req, res, next) => {
     if (!cursor) return res.status(400).json({ error: 'Validation failed', details: { cursor: 'Send a valid pagination cursor.' } });
   }
   try {
-    // Stale offers expire back to the queue before they are read (AUD-039).
+    // Favourite dispatch transitions run before reads (spec 0016), then
+    // stale ordinary offers expire back to the queue (AUD-039).
+    await sweepFavoriteDispatch();
     await expireStaleOffers();
     res.json(await loadEmployeeAssignments(req.user.id, {
       limit: parsePageLimit(req.query.limit),
@@ -197,6 +204,7 @@ const DECLINED_BY_ME_SQL = `NOT EXISTS (
 
 employeeRouter.get('/open-requests', async (req, res, next) => {
   try {
+    await sweepFavoriteDispatch();
     await expireStaleOffers();
     const [employee] = await query('SELECT area_id FROM users WHERE id = ?', [req.user.id]);
     const services = await query(
@@ -210,21 +218,42 @@ employeeRouter.get('/open-requests', async (req, res, next) => {
     if (employee?.area_id != null) allowedAreas.add(Number(employee.area_id));
     for (const window of windows ?? []) if (window.areaId != null) allowedAreas.add(Number(window.areaId));
 
+    const favCols = await hasFavoriteDispatchColumns();
+    const covCols = await hasPickupCoverageColumns();
     const conditions = [
       "r.status = 'new'",
       `r.service_id IN (${services.map(() => '?').join(',')})`,
       DISPATCH_ALLOWED_SQL,
-      DECLINED_BY_ME_SQL
+      // Pending pickup coverage stays hidden from drivers (spec 0017).
+      ...(covCols ? ["(r.pickup_coverage_state IS NULL OR r.pickup_coverage_state = 'approved')"] : []),
+      // Favourite bookings appear only once their window opens
+      // (spec 0016); from then on an earlier decline or silence does
+      // not block this driver. Ordinary bookings keep the declined
+      // exclusion.
+      ...(favCols
+        ? ["(r.favorite_dispatch_state IS NULL OR r.favorite_dispatch_state = 'open')",
+           `(r.favorite_dispatch_state = 'open' OR ${DECLINED_BY_ME_SQL})`]
+        : [DECLINED_BY_ME_SQL])
     ];
     // Placeholder order in the SQL: services, declined-by-me, then areas.
     const params = [...services.map((service) => service.service_id), req.user.id];
     if (allowedAreas.size) {
-      conditions.push(`r.area_id IN (${[...allowedAreas].map(() => '?').join(',')})`);
+      // Approved exceptions skip the home-area filter (spec 0017).
+      conditions.push(`(r.area_id IN (${[...allowedAreas].map(() => '?').join(',')})${covCols ? " OR r.pickup_coverage_state = 'approved'" : ''})`);
       params.push(...allowedAreas);
     }
     const loaded = await loadRequests(conditions.join(' AND '), params, { limit: 100 });
+    // The selected favourite list never reaches driver payloads.
+    for (const request of loaded) {
+      if (request.driverBookingSnapshot) {
+        delete request.driverBookingSnapshot.favoriteEmployeeIds;
+        delete request.driverBookingSnapshot.favoriteEmployeeId;
+      }
+    }
     const requests = windows?.length
-      ? loaded.filter((request) => windowCoversNow(windows, request.area?.id ?? null))
+      ? loaded.filter((request) => windowCoversNow(
+        windows, request.area?.id ?? null, new Date(), request.pickupCoverageState === 'approved'
+      ))
       : loaded;
     return res.json({ requests, online: true });
   } catch (error) {
@@ -236,19 +265,33 @@ employeeRouter.post('/open-requests/:id/claim', async (req, res, next) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(404).json({ error: 'Request not found' });
   try {
+    await sweepFavoriteDispatch();
     await expireStaleOffers();
     const hasExpires = await hasAssignmentExpiresAt().catch(() => false);
+    const favCols = await hasFavoriteDispatchColumns();
+    const covCols = await hasPickupCoverageColumns();
     const outcome = await inTransaction(async (db) => {
       // Same lock order as admin dispatch: request first, then assignment.
       const [[request]] = await db.execute(
         `SELECT id, status, service_id, area_id, assigned_employee_id, payment_method,
                 payment_status, driver_booking_snapshot
+                ${favCols ? ', favorite_dispatch_state, favorite_dispatch_expires_at' : ''}
+                ${covCols ? ', pickup_coverage_state' : ''}
          FROM service_requests WHERE id = ? FOR UPDATE`,
         [id]
       );
       if (!request) return { status: 404, error: 'Request not found' };
       if (request.status !== 'new') return { status: 409, error: 'This job is no longer open.' };
       if (!dispatchAllowed(request)) return { status: 409, error: 'This booking is not ready to claim yet.' };
+      // Claim is the ordinary dispatch path only (spec 0016): favourite
+      // bookings in waiting, priority, or open refuse here. An overdue
+      // priority window opens under this lock first.
+      if (favCols && ['waiting', 'priority', 'open'].includes(request.favorite_dispatch_state)) {
+        if (request.favorite_dispatch_state === 'priority') {
+          await expireFavoriteWindowTx(db, request);
+        }
+        return { status: 409, error: 'This booking is being handled through favourite driver dispatch.' };
+      }
       const [[declined]] = await db.execute(
         `SELECT id FROM request_assignments
          WHERE request_id = ? AND employee_id = ?
@@ -257,7 +300,9 @@ employeeRouter.post('/open-requests/:id/claim', async (req, res, next) => {
       );
       if (declined) return { status: 409, error: 'You already passed on this job.' };
       if (!request.service_id
-        || !(await isOfferable(req.user.id, request.service_id, request.area_id, { executor: db }))) {
+        || !(await isOfferable(req.user.id, request.service_id, request.area_id, {
+          executor: db, ignoreWindowArea: isApprovedException(request)
+        }))) {
         return { status: 409, error: 'You are not available for this job right now. Go online and check your availability windows.' };
       }
       const expiry = hasExpires ? computeOfferExpiry(request.driver_booking_snapshot) : null;
@@ -284,6 +329,126 @@ employeeRouter.post('/open-requests/:id/claim', async (req, res, next) => {
     if (outcome?.error) return res.status(outcome.status).json({ error: outcome.error });
     await writeAudit(req, 'request.claimed', 'request', id, { assignmentId: outcome.assignmentId, employeeId: req.user.id });
     return res.json({ ok: true, assignmentId: outcome.assignmentId });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Full Open jobs eligibility (spec 0016): the same service, online,
+// area, and window rules the Open jobs list applies, rechecked at
+// acceptance time inside the request lock.
+async function isOpenJobsEligible(db, employeeId, request) {
+  const approved = isApprovedException(request);
+  if (!request.service_id
+    || !(await isOfferable(employeeId, request.service_id, request.area_id, {
+      executor: db, ignoreWindowArea: approved
+    }))) {
+    return false;
+  }
+  // Approved exceptions skip the home-area and window-area filters.
+  if (approved) return true;
+  const [[employee]] = await db.execute('SELECT area_id FROM users WHERE id = ?', [employeeId]);
+  const windows = await loadAvailabilityWindows(employeeId, db).catch(() => null);
+  const allowedAreas = new Set();
+  if (employee?.area_id != null) allowedAreas.add(Number(employee.area_id));
+  for (const window of windows ?? []) if (window.areaId != null) allowedAreas.add(Number(window.areaId));
+  if (!allowedAreas.size) return true;
+  return request.area_id != null && allowedAreas.has(Number(request.area_id));
+}
+
+// Direct Open jobs acceptance for favourite bookings whose window has
+// opened (spec 0016). The request lock serializes competing accepts,
+// the priority offer path, expiry, and cancellation, so exactly one
+// driver wins and only that driver lands on the schedule.
+employeeRouter.post('/open-requests/:id/accept', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(404).json({ error: 'Request not found' });
+  try {
+    const favCols = await hasFavoriteDispatchColumns();
+    const covCols = await hasPickupCoverageColumns();
+    if (!favCols && !covCols) {
+      return res.status(409).json({ error: 'This booking cannot be accepted here yet.' });
+    }
+    const otpColumns = await hasTripOtpColumns().catch(() => false);
+    const outcome = await inTransaction(async (db) => {
+      const [[request]] = await db.execute(
+        `SELECT id, status, service_id, area_id, assigned_employee_id, payment_method,
+                payment_status, driver_booking_snapshot
+                ${favCols ? ', favorite_dispatch_state, favorite_dispatch_expires_at, favorite_dispatch_opened_at' : ''}
+                ${covCols ? ', pickup_coverage_state' : ''}
+                ${otpColumns ? ', trip_otp_hash' : ''}
+         FROM service_requests WHERE id = ? FOR UPDATE`,
+        [id]
+      );
+      if (!request) return { status: 404, error: 'Request not found' };
+      // A repeat from the winning driver returns their acceptance
+      // without a second assignment or trip code.
+      if (request.assigned_employee_id === req.user.id && request.status === 'accepted') {
+        const [[accepted]] = await db.execute(
+          `SELECT id FROM request_assignments WHERE request_id = ? AND employee_id = ? AND status = 'accepted' LIMIT 1`,
+          [id, req.user.id]
+        );
+        if (accepted) return { assignmentId: accepted.id, repeat: true };
+      }
+      if (request.status !== 'new') return { status: 409, error: 'This job is no longer open.' };
+      if (!dispatchAllowed(request)) return { status: 409, error: 'This booking is not ready to accept yet.' };
+      // Approved pickup exceptions enter general dispatch directly and
+      // skip the favourite-window requirement (spec 0017).
+      if (!isApprovedException(request)) {
+        if (request.favorite_dispatch_state === 'priority') {
+          const opened = await expireFavoriteWindowTx(db, request);
+          if (!opened) {
+            return { status: 409, error: 'This booking is reserved for the customer favourite drivers right now.' };
+          }
+        }
+        if (request.favorite_dispatch_state !== 'open') {
+          return { status: 409, error: 'This booking is not open to eligible drivers yet.' };
+        }
+      }
+      if (!(await isOpenJobsEligible(db, req.user.id, request))) {
+        return { status: 409, error: 'You are not available for this job right now. Go online and check your availability windows.' };
+      }
+      const [result] = await db.execute(
+        'INSERT INTO request_assignments (request_id, employee_id, assigned_by) VALUES (?, ?, NULL)',
+        [id, req.user.id]
+      );
+      await db.execute(
+        `UPDATE request_assignments SET status = 'accepted', responded_at = NOW() WHERE id = ?`,
+        [result.insertId]
+      );
+      await db.execute(
+        `UPDATE service_requests SET status = 'accepted', assigned_employee_id = ? WHERE id = ?`,
+        [req.user.id, id]
+      );
+      if (otpColumns) {
+        const code = generateTripOtp();
+        await db.execute(
+          'UPDATE service_requests SET trip_otp_hash = ?, trip_otp_code = ?, trip_otp_expires_at = ? WHERE id = ?',
+          [hashTripOtp(code), code, tripOtpExpiry(request.driver_booking_snapshot), id]
+        );
+      }
+      await closePriorityOffersTx(db, id, { note: 'Trip filled' }).catch(() => {});
+      if ('favorite_dispatch_state' in request) {
+        await db.execute(
+          `UPDATE service_requests SET favorite_dispatch_state = 'finished' WHERE id = ?`, [id]
+        );
+      }
+      return { assignmentId: result.insertId };
+    });
+    if (outcome?.error) return res.status(outcome.status).json({ error: outcome.error });
+    if (!outcome.repeat) {
+      await writeAudit(req, 'favorite_dispatch.accepted', 'request', id, {
+        assignmentId: outcome.assignmentId, employeeId: req.user.id, via: 'open_jobs'
+      });
+      try {
+        await bookingNotification(id, 'offer_accepted', {});
+      } catch {
+        // Best-effort only; the acceptance has committed.
+      }
+    }
+    return res.json({
+      ok: true, assignmentId: outcome.assignmentId, status: 'accepted', requestStatus: 'accepted'
+    });
   } catch (error) {
     return next(error);
   }
@@ -484,6 +649,84 @@ employeeRouter.get('/ratings-summary', async (req, res, next) => {
   }
 });
 
+// Priority offer responses (spec 0016): the request lock is already
+// held and the assignment row is locked by the caller. Acceptance
+// reuses the ordinary acceptance work (assignment accepted, request
+// accepted with this driver, trip code, finished dispatch phase) and
+// closes the remaining priority offers. The final decline opens the
+// trip to all eligible drivers in the same transaction.
+async function actPriority(db, assignment, { userId, action, note }) {
+  const closed = { status: 409, error: 'This offer is no longer available.' };
+  if (action === 'accept' && assignment.status === 'accepted'
+    && assignment.assigned_employee_id === userId
+    && ['accepted', 'in_progress'].includes(assignment.request_status)) {
+    return {
+      status: 'accepted', requestStatus: assignment.request_status,
+      requestId: assignment.request_id, assignmentId: assignment.id,
+      favoriteAccepted: true, favoriteRepeat: true, favoriteHandled: true
+    };
+  }
+  if (assignment.favorite_dispatch_state === 'priority') {
+    const opened = await expireFavoriteWindowTx(db, {
+      id: assignment.request_id,
+      favorite_dispatch_state: assignment.favorite_dispatch_state,
+      favorite_dispatch_expires_at: assignment.favorite_dispatch_expires_at
+    });
+    if (opened) {
+      return { status: 409, error: 'This favourite offer has expired. The trip is now open to eligible drivers.' };
+    }
+  }
+  if (assignment.status !== 'pending' || assignment.favorite_dispatch_state !== 'priority'
+    || assignment.request_status !== 'new') return closed;
+  if (!dispatchAllowed(assignment)) {
+    return { status: 409, error: 'This booking is not ready to accept yet.' };
+  }
+  if (action === 'accept') {
+    const [[service]] = await db.execute(
+      'SELECT service_id FROM employee_services WHERE employee_id = ? AND service_id = ? FOR UPDATE',
+      [userId, assignment.service_id]
+    );
+    if (!service) return { status: 409, error: 'This job offer is no longer available for your service.' };
+    await db.execute("UPDATE request_assignments SET status = 'accepted', responded_at = NOW() WHERE id = ?", [assignment.id]);
+    await db.execute(
+      "UPDATE service_requests SET status = 'accepted', assigned_employee_id = ? WHERE id = ?",
+      [userId, assignment.request_id]
+    );
+    if (assignment.otp_columns) {
+      const code = generateTripOtp();
+      await db.execute(
+        'UPDATE service_requests SET trip_otp_hash = ?, trip_otp_code = ?, trip_otp_expires_at = ? WHERE id = ?',
+        [hashTripOtp(code), code, tripOtpExpiry(assignment.driver_booking_snapshot), assignment.request_id]
+      );
+    }
+    await closePriorityOffersTx(db, assignment.request_id, { note: 'Trip filled' });
+    await db.execute(
+      `UPDATE service_requests SET favorite_dispatch_state = 'finished' WHERE id = ?`,
+      [assignment.request_id]
+    );
+    return {
+      status: 'accepted', requestStatus: 'accepted',
+      requestId: assignment.request_id, assignmentId: assignment.id,
+      favoriteAccepted: true, favoriteHandled: true
+    };
+  }
+  await db.execute(
+    "UPDATE request_assignments SET status = 'declined', note = ?, responded_at = NOW() WHERE id = ?",
+    [note, assignment.id]
+  );
+  const [[{ pending }]] = await db.execute(
+    `SELECT COUNT(*) AS pending FROM request_assignments
+     WHERE request_id = ? AND status = 'pending' AND is_favorite_priority = 1`,
+    [assignment.request_id]
+  );
+  if (!Number(pending)) {
+    await openFavoriteWindowTx(db, { id: assignment.request_id }, 'all_declined');
+  }
+  return {
+    status: 'declined', requestStatus: 'new', requestId: assignment.request_id, favoriteHandled: true
+  };
+}
+
 // Loads and locks this employee's assignment and its request, then applies `change`.
 async function act(req, res, next, change, action) {
   const id = parseId(req.params.id);
@@ -497,21 +740,28 @@ async function act(req, res, next, change, action) {
 
       // Match the admin's lock order so responses and transfers serialize on the request.
       const otpColumns = await hasTripOtpColumns().catch(() => false);
+      const favCols = await hasFavoriteDispatchColumns();
+      const covCols = await hasPickupCoverageColumns();
+      const favPriority = await hasFavoritePriorityColumn().catch(() => false);
       const [[request]] = await db.execute(
-        `SELECT status, assigned_employee_id, service_id, payment_method, payment_status, price_amount,
+        `SELECT status, assigned_employee_id, service_id, area_id, payment_method, payment_status, price_amount,
                 driver_booking_snapshot${otpColumns ? ', trip_otp_hash, trip_otp_expires_at' : ''}
+                ${favCols ? ', favorite_dispatch_state, favorite_dispatch_expires_at' : ''}
+                ${covCols ? ', pickup_coverage_state' : ''}
          FROM service_requests WHERE id = ? FOR UPDATE`, [offer.request_id]
       );
-      if (request?.assigned_employee_id !== req.user.id) return gone;
+      if (!request) return gone;
       const [[employee]] = await db.execute('SELECT is_active FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
       if (!employee?.is_active) return { status: 401, error: 'Sign in again.' };
       const [[assignment]] = await db.execute(
-        'SELECT id, request_id, status FROM request_assignments WHERE id = ? AND employee_id = ? FOR UPDATE',
+        `SELECT id, request_id, status${favPriority ? ', is_favorite_priority' : ''}
+         FROM request_assignments WHERE id = ? AND employee_id = ? FOR UPDATE`,
         [id, req.user.id]
       );
       if (!assignment) return { status: 404, error: 'Assignment not found' };
-      return change(db, {
+      const context = {
         ...assignment,
+        assigned_employee_id: request.assigned_employee_id,
         request_status: request.status,
         service_id: request.service_id,
         payment_method: request.payment_method,
@@ -520,17 +770,43 @@ async function act(req, res, next, change, action) {
         driver_booking_snapshot: request.driver_booking_snapshot,
         trip_otp_hash: request.trip_otp_hash ?? null,
         trip_otp_expires_at: request.trip_otp_expires_at ?? null,
-        otp_columns: otpColumns
-      });
+        otp_columns: otpColumns,
+        favorite_dispatch_state: request.favorite_dispatch_state ?? null,
+        favorite_dispatch_expires_at: request.favorite_dispatch_expires_at ?? null,
+        area_id: request.area_id ?? null,
+        pickup_coverage_state: request.pickup_coverage_state ?? null
+      };
+      if (assignment.is_favorite_priority && (action === 'accept' || action === 'decline')) {
+        return actPriority(db, context, {
+          userId: req.user.id,
+          action,
+          note: String(req.body?.note || '').trim().slice(0, 255) || null
+        });
+      }
+      if (request.assigned_employee_id !== req.user.id) return gone;
+      if (favCols && ['waiting', 'priority', 'open'].includes(request.favorite_dispatch_state)) {
+        return { status: 409, error: 'This booking is being handled through favourite driver dispatch.' };
+      }
+      // Pending or declined pickup coverage blocks driver actions
+      // (spec 0017); a driver may still pass on an offer by declining.
+      if (action !== 'decline' && coverageBlocksDispatch(request)) {
+        return { status: 409, error: 'This booking is not ready for drivers yet.' };
+      }
+      return change(db, context);
     });
     if (outcome?.error) return res.status(outcome.status).json({ error: outcome.error });
+    if (outcome?.favoriteAccepted && !outcome?.favoriteRepeat) {
+      await writeAudit(req, 'favorite_dispatch.accepted', 'request', outcome.requestId, {
+        assignmentId: id, employeeId: req.user.id, via: 'priority_offer'
+      });
+    }
     // Customer lifecycle notification after commit (AUD-004). Declines send
     // nothing to the customer: dispatch re-offers the job instead.
     try {
       const type = {
         accept: 'offer_accepted', start: 'job_started', complete: 'job_completed', arrive: 'job_arrived'
       }[action];
-      if (type) {
+      if (type && !outcome?.favoriteRepeat) {
         const [offer] = await query('SELECT request_id FROM request_assignments WHERE id = ?', [id]);
         if (offer) {
           await bookingNotification(offer.request_id, type, {
@@ -559,6 +835,13 @@ async function act(req, res, next, change, action) {
       }
     } catch {
       // Best-effort only; the action response below is unaffected.
+    }
+    if (outcome?.favoriteHandled) {
+      const {
+        favoriteAccepted, favoriteRepeat, favoriteHandled, requestId, assignmentId, ...pub
+        // eslint-disable-next-line no-unused-vars
+      } = outcome;
+      return res.json({ ok: true, ...pub });
     }
     return res.json({ ok: true, ...outcome });
   } catch (error) {

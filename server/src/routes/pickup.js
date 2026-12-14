@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { query } from '../db.js';
 import { DRIVER_ASSIST_SLUG, driverBookingMode, driverBookingSettingsFromRow } from '../driver-booking.js';
 import { reversePickup, searchPickup, validPickupPoint } from '../pickup-lookup.js';
+import { pinCodeCoverageEnabled, pinCoverageReadyFor, signPostalProof } from '../pickup-postal.js';
 
 const WINDOW_MS = 60_000;
 const MAX_LOOKUPS = 30;
@@ -74,7 +75,22 @@ export function createPickupRouter() {
         if (!row || driverBookingMode(row) !== 'structured' || !driverBookingSettingsFromRow(row).mapPickup.enabled) {
           return res.status(404).json({ error: 'Map pickup is unavailable for this service.' });
         }
-        if (!search) return res.json({ address: await reversePickup({ lat, lng }) });
+        if (!search) {
+          const { postalCode, ...addressInfo } = await reversePickup({ lat, lng });
+          if (!pinCodeCoverageEnabled()) return res.json(addressInfo);
+          // A completed provider lookup signs a receipt for the exact
+          // point, null code included. No proof is issued while PIN
+          // mode is not ready (missing schema, secret, or service).
+          const ready = await pinCoverageReadyFor(row);
+          const proof = ready
+            ? signPostalProof({ serviceId, lat, lng }, postalCode)
+            : null;
+          return res.json({
+            ...addressInfo,
+            pickupPostalCode: postalCode ?? null,
+            pickupPostalProof: proof
+          });
+        }
 
         let areaName;
         if (areaId !== undefined) {

@@ -1,4 +1,5 @@
 import { publicCheckoutTerms, razorpayConfig, sandboxCheckoutEnabled } from './checkout-terms.js';
+import { config } from './config.js';
 // Shared rules for admin-defined services and the request forms customers fill in.
 
 import { DRIVER_ASSIST_SLUG, driverBookingMode, driverBookingSettingsFromRow, serializeTripArea, serializeVehicleOptions } from './driver-booking.js';
@@ -88,7 +89,11 @@ export function serviceFromRow(row, { admin = false } = {}) {
       ...(!admin && mode && { driverBookingMode: mode }),
       ...(!admin && mode && mode !== 'unavailable' && { driverVehicleOptions: serializeVehicleOptions(row) }),
       ...(!admin && mode === 'legacy' && { driverTripArea: serializeTripArea(row) }),
-      ...(!admin && mode === 'structured' && { driverBookingSettings: driverBookingSettingsFromRow(row) })
+      ...(!admin && mode === 'structured' && {
+        driverBookingSettings: driverBookingSettingsFromRow(row),
+        pickupCoverageReviewEnabled: config.pickupCoverageReviewEnabled === true,
+        pickupPinCodeCoverageEnabled: config.pinCodeCoverageEnabled === true
+      })
     })
   };
   return checkout && !admin ? { ...service, ...publicCheckoutTerms(service) } : service;

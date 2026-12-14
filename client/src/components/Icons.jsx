@@ -157,11 +157,38 @@ export function Chevron({ size = 16 }) {
   );
 }
 
+export function Help({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <circle cx="8" cy="8" r="6" />
+      <path d="M6.1 6.4a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.8.6-.8 1.2v.2M8 11.4h.01" />
+    </Icon>
+  );
+}
+
+export function Flag({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <path d="M3.5 2.5v11" />
+      <path d="M3.5 3h8L9.9 5.2l1.6 2.2h-8" />
+    </Icon>
+  );
+}
+
 export function Inbox({ size = 16 }) {
   return (
     <Icon size={size}>
       <path d="M2 9.25 3.9 3.6c.2-.5.65-.85 1.2-.85h5.8c.55 0 1 .35 1.2.85L14 9.25v2.5c0 .85-.65 1.5-1.5 1.5h-9c-.85 0-1.5-.65-1.5-1.5v-2.5Z" />
       <path d="M2.25 9.25H5.5L6.5 11h3l1-1.75h3.25" />
+    </Icon>
+  );
+}
+
+export function User({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <circle cx="8" cy="5.5" r="2.5" />
+      <path d="M2.75 13.5c.5-2.8 2.4-4.25 5.25-4.25s4.75 1.45 5.25 4.25" />
     </Icon>
   );
 }
@@ -293,6 +320,15 @@ export function Close({ size = 16 }) {
   return (
     <Icon size={size}>
       <path d="m3.75 3.75 8.5 8.5M12.25 3.75l-8.5 8.5" />
+    </Icon>
+  );
+}
+
+export function Bell({ size = 16 }) {
+  return (
+    <Icon size={size}>
+      <path d="M8 2a4.25 4.25 0 0 0-4.25 4.25c0 3-.75 4-1.5 4.75h11.5c-.75-.75-1.5-1.75-1.5-4.75A4.25 4.25 0 0 0 8 2Z" />
+      <path d="M6.75 13.25a1.5 1.5 0 0 0 2.5 0" />
     </Icon>
   );
 }

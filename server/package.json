@@ -9,6 +9,7 @@
     "start": "node src/index.js",
     "db:setup": "node scripts/setup.js",
     "release:check": "node scripts/release-check.js",
+    "retention:sweep": "node scripts/retention-sweep.js",
     "demo:checkout": "node scripts/checkout-demo.js",
     "test": "node --test tests/"
   },

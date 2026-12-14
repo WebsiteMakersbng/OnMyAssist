@@ -33,7 +33,10 @@ export default function OpenJobsPanel({ token, onClaimed }) {
     setClaimingId(request.id);
     setClaimError((current) => ({ ...current, [request.id]: '' }));
     try {
-      await api(`/employee/open-requests/${request.id}/claim`, { method: 'POST', token, body: '{}' });
+      // Favourite bookings that have opened to all drivers are taken
+      // by direct acceptance; ordinary jobs still use Claim.
+      const action = request.favoriteDispatchState === 'open' ? 'accept' : 'claim';
+      await api(`/employee/open-requests/${request.id}/${action}`, { method: 'POST', token, body: '{}' });
       await load();
       onClaimed?.();
     } catch (failure) {
@@ -100,6 +103,9 @@ export default function OpenJobsPanel({ token, onClaimed }) {
                 <summary>{t('job.jobDetails')}</summary>
                 <AnswerList request={request} />
               </details>
+              {request.favoriteDispatchState === 'open' && (
+                <p className="hint">{t('openJobs.favouriteFirst')}</p>
+              )}
               {claimError[request.id] && <p className="alert" role="alert">{claimError[request.id]}</p>}
               <div className="jobactions">
                 <button
@@ -108,7 +114,9 @@ export default function OpenJobsPanel({ token, onClaimed }) {
                   disabled={claimingId === request.id}
                   onClick={() => claim(request)}
                 >
-                  {claimingId === request.id ? t('openJobs.claiming') : t('openJobs.claimJob')}
+                  {request.favoriteDispatchState === 'open'
+                    ? (claimingId === request.id ? t('openJobs.accepting') : t('openJobs.acceptJob'))
+                    : (claimingId === request.id ? t('openJobs.claiming') : t('openJobs.claimJob'))}
                 </button>
               </div>
             </li>

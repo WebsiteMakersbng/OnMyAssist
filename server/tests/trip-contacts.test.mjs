@@ -461,11 +461,11 @@ describe('Booking sign in and saved trip contacts (spec 0008)', () => {
       rider: { kind: 'self' }
     };
 
-    // Guest Plan-shaped check: future trip and area errors plus the Details
-    // self phone, but never the legacy contact_phone the modern form drops.
+    // Legacy booking does not ask for an area. The modern rider form still
+    // reports the future pickup address and self phone errors.
     const planCheck = await json('/booking/check', 400, { method: 'POST', body: modernSelf });
     assert.ok(planCheck.details.pickup_address);
-    assert.ok(planCheck.details.areaId);
+    assert.equal(Object.hasOwn(planCheck.details, 'areaId'), false);
     assert.ok(planCheck.details.selfPhone);
     assert.equal(Object.hasOwn(planCheck.details, 'contact_phone'), false);
 

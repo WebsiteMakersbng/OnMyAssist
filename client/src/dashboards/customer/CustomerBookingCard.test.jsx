@@ -1,7 +1,8 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import CustomerBookingCard from './CustomerBookingCard.jsx';
+import { api } from '../../api.js';
 import { setLocale, t } from '../../i18n.js';
 
 vi.mock('../../api.js', async (importOriginal) => ({
@@ -48,6 +49,11 @@ function renderCard(request) {
   );
 }
 
+// The card shows only the essentials; details open in the details sheet.
+function openDetails() {
+  fireEvent.click(screen.getByRole('button', { name: t('card.viewDetails') }));
+}
+
 afterEach(() => {
   cleanup();
   setLocale('en');
@@ -56,6 +62,7 @@ afterEach(() => {
 describe('CustomerBookingCard trip-state privacy (AUD-051/AUD-072)', () => {
   it('shows the driver phone and OTP while the trip is accepted', () => {
     renderCard(makeRequest());
+    openDetails();
     const call = screen.getAllByRole('link').find((link) => link.getAttribute('href') === 'tel:+919000000000');
     expect(call).toBeTruthy();
     expect(screen.getByText('482916')).toBeTruthy();
@@ -63,6 +70,7 @@ describe('CustomerBookingCard trip-state privacy (AUD-051/AUD-072)', () => {
 
   it('hides phone, OTP, and location after completion even if a stale payload carries them', () => {
     renderCard(makeRequest({ status: 'completed' }));
+    openDetails();
     const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
     expect(hrefs).not.toContain('tel:+919000000000');
     expect(screen.queryByText('482916')).toBeNull();
@@ -77,11 +85,26 @@ describe('CustomerBookingCard trip-state privacy (AUD-051/AUD-072)', () => {
       }
     });
     const { unmount } = renderCard(stale);
+    openDetails();
     expect(screen.getByText(new RegExp(t('card.driverLocationStale')))).toBeTruthy();
     unmount();
 
     renderCard(makeRequest());
+    openDetails();
     expect(screen.queryByText(new RegExp(t('card.driverLocationStale')))).toBeNull();
     expect(screen.getByText(new RegExp(t('card.viewDriverLocation')))).toBeTruthy();
   });
+});
+
+it('lets a customer rate the driver on a completed trip', async () => {
+  renderCard(makeRequest({ status: 'completed' }));
+  openDetails();
+  fireEvent.click(screen.getByRole('button', { name: t('card.rateThisTrip') }));
+  fireEvent.click(screen.getByRole('radio', { name: '5 stars' }));
+  fireEvent.click(screen.getByRole('button', { name: t('card.submitRating') }));
+  await screen.findByText(t('card.ratingThanks'));
+  const post = vi.mocked(api).mock.calls.find(([, options]) => options?.method === 'POST');
+  expect(post?.[0]).toBe('/customer/requests/1/rating');
+  expect(JSON.parse(post[1].body).stars).toBe(5);
+  expect(screen.queryByRole('button', { name: t('card.saveFavourite') })).toBeNull();
 });

@@ -1,8 +1,8 @@
 import {t, useLocale, localeBcp47 } from '../../i18n.js';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, formatDuration, formatRate } from '../../api.js';
-import { Briefcase, Clock, Phone, Pin } from '../../components/Icons.jsx';
+import { Briefcase, Car, Check, Clock, Close, Flag, Help, Phone, Pin, User } from '../../components/Icons.jsx';
 import { formatDistanceRate, formatTripDateTime } from '../../driverBooking.js';
 import AnswerList from '../AnswerList.jsx';
 import { OFFICE_PHONE_TEL } from '../employee/employeeUtils.js';
@@ -86,11 +86,12 @@ export default function CustomerBookingCard({ request, payment, token, onChanged
   const [invoice, setInvoice] = useState(null);
   const [invoiceError, setInvoiceError] = useState('');
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
   const invoiceButtonRef = useRef(null);
   const amountDue = request.paymentMethod
     && ['offline_due', 'online_pending'].includes(request.paymentStatus);
 
-  // Self-service actions (Batch 9): cancel/edit/extend/rate/report/favourite.
+  // Self-service actions (Batch 9): cancel/edit/extend/rate/report.
   const [dialog, setDialog] = useState(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -102,7 +103,6 @@ export default function CustomerBookingCard({ request, payment, token, onChanged
   const [ratingNote, setRatingNote] = useState(request.myRating?.note ?? '');
   const [issueCategory, setIssueCategory] = useState('complaint');
   const [issueDetail, setIssueDetail] = useState('');
-  const [favourites, setFavourites] = useState(null);
   const scheduled = istSplit(request.driverBookingSnapshot?.trip?.scheduleAt);
   const [editForm, setEditForm] = useState({
     pickupAddress: request.driverBookingSnapshot?.trip?.pickupAddress ?? answerValue(request, 'pickup_address'),
@@ -113,17 +113,6 @@ export default function CustomerBookingCard({ request, payment, token, onChanged
     customerNote: answerValue(request, 'customer_note')
   });
 
-  useEffect(() => {
-    if (request.status !== 'completed' || !request.employee) return undefined;
-    let active = true;
-    api('/customer/favourites', { token })
-      .then((data) => { if (active) setFavourites(data.favourites || []); })
-      .catch(() => { if (active) setFavourites([]); });
-    return () => { active = false; };
-  }, [token, request.status, request.employee]);
-
-  const isFavourite = Boolean(favourites?.some((entry) =>
-    Number(entry.employeeId) === Number(request.employee?.id)));
   const helpUrl = `/contact?booking=${encodeURIComponent(request.reference)}&service=${slugifyService(request.serviceName)}`;
   const refundCopy = request.paymentMethod === 'online' && request.paymentStatus === 'paid'
     ? `You paid ${formatRate(request.priceAmount)} online. Cancelling puts it into refund-due and our office will process the refund.`
@@ -211,29 +200,6 @@ export default function CustomerBookingCard({ request, payment, token, onChanged
     );
   }
 
-  async function toggleFavourite() {
-    setActionBusy(true);
-    setActionError('');
-    try {
-      if (isFavourite) {
-        await api(`/customer/favourites/${request.employee.id}`, { method: 'DELETE', token });
-        setFavourites((current) => (current || []).filter((entry) =>
-          Number(entry.employeeId) !== Number(request.employee.id)));
-        setActionDone(t('card.driverUnfavourited'));
-      } else {
-        await api('/customer/favourites', {
-          method: 'POST', token, body: JSON.stringify({ employeeId: request.employee.id })
-        });
-        setFavourites((current) => [...(current || []), { employeeId: request.employee.id }]);
-        setActionDone(t('card.driverFavourited'));
-      }
-    } catch (failure) {
-      setActionError(failure.message);
-    } finally {
-      setActionBusy(false);
-    }
-  }
-
   async function openInvoice() {
     setInvoiceOpen(true);
     setInvoiceError('');
@@ -269,13 +235,61 @@ export default function CustomerBookingCard({ request, payment, token, onChanged
         </span>
       </div>
 
-      <TripSummary request={request} />
-
       <div className="customer-booking__facts">
         <span>{request.driverBookingSnapshot?.pricing && t('review.hourlySubtotalSpace')}{formatRate(request.priceAmount)}</span>
         <span><Clock size={15} /> {formatDuration(request.durationMinutes)}</span>
-        {request.area && <span><Pin size={15} /> {request.area.name}</span>}
+        {request.area
+          ? <span><Pin size={15} /> {request.area.name}</span>
+          : request.pickupAreaText
+            ? <span><Pin size={15} /> {request.pickupAreaText}</span>
+            : request.pickupPostalCode && <span><Pin size={15} /> {t('booking.pickupPostalCode')}: {request.pickupPostalCode}</span>}
       </div>
+
+      <p className="hint customer-booking__next" role="status">
+        {nextStepText(request)}{waitingText(request) ? ` ${waitingText(request)}` : ''}
+      </p>
+
+      {actionError && <p className="alert" role="alert">{actionError}</p>}
+      {actionDone && <p className="hint" role="status">{actionDone}</p>}
+
+      <div className="request__actions customer-booking__cta">
+        <button type="button" className="btn btn--dark btn--small" onClick={() => setDetailOpen(true)}>
+          {t('card.viewDetails')}
+        </button>
+      </div>
+
+      {detailOpen && (
+        <div className="invoice-overlay" role="presentation"
+          onClick={(event) => { if (event.target === event.currentTarget) setDetailOpen(false); }}>
+          <div className="invoice-sheet customer-booking__sheet" role="dialog" aria-modal="true"
+            aria-label={`${request.serviceName} ${request.reference}`}>
+            <div className="customer-booking__sheet-head">
+              <div>
+                <h3 className="customer-booking__sheet-title">{request.serviceName}</h3>
+                <p className="customer-booking__sheet-meta">
+                  <span>{request.reference}</span>
+                  <span className="customer-booking__status" data-status={request.status}>
+                    {STATUS_LABELS[request.status] || request.status}
+                  </span>
+                </p>
+              </div>
+              <button type="button" className="btn btn--ghost btn--small" onClick={() => setDetailOpen(false)}>
+                <Close size={14} /> {t('common.close')}
+              </button>
+            </div>
+
+      <TripSummary request={request} />
+
+      {request.pickupCoverageState && (
+        <p className="hint" role="status">
+          {t(request.pickupCoverageState === 'pending'
+            ? 'card.pickupCoveragePending'
+            : request.pickupCoverageState === 'approved'
+              ? 'card.pickupCoverageConfirmed'
+              : 'card.pickupCoverageDeclined')}
+          {request.pickupCoverageState === 'declined' && <> {t('card.pickupCoverageDeclinedText')}</>}
+        </p>
+      )}
 
       <PaymentStatus request={request} processing={paymentState?.processing} />
 
@@ -401,12 +415,13 @@ export default function CustomerBookingCard({ request, payment, token, onChanged
 
       {request.employee && (
         <div className="customer-booking__professional">
+          <span className="customer-booking__professional-avatar" aria-hidden="true"><User size={16} /></span>
           <div>
             <small>{t('card.yourProfessional')}</small>
             <strong>{request.employee.displayName}</strong>
           </div>
           {request.status !== 'completed' && request.employee.phone && (
-            <a className="admin-panel__link" href={`tel:${request.employee.phone}`}>
+            <a className="customer-booking__professional-call" href={`tel:${request.employee.phone}`}>
               <Phone size={14} /> {t('card.call')}
             </a>
           )}
@@ -443,24 +458,26 @@ export default function CustomerBookingCard({ request, payment, token, onChanged
           <ol>
             {request.timeline.map((step) => (
               <li key={step.key} data-reached={Boolean(step.at)}>
-                <span>{step.label}</span>
+                <span className="booking-timeline__dot" aria-hidden="true">
+                  {step.at && <Check size={11} />}
+                </span>
+                <span className="booking-timeline__label">{step.label}</span>
                 {step.at && <time dateTime={step.at}>{formatTripDateTime(step.at)}</time>}
               </li>
             ))}
           </ol>
-          <p className="hint" role="status">
-            {nextStepText(request)}{waitingText(request) ? ` ${waitingText(request)}` : ''}
-          </p>
         </div>
       )}
 
-      {actionError && <p className="alert" role="alert">{actionError}</p>}
-      {actionDone && <p className="hint" role="status">{actionDone}</p>}
+      <p className="customer-booking__progress" role="status">
+        <Car size={16} aria-hidden="true" />
+        <span>{nextStepText(request)}{waitingText(request) ? ` ${waitingText(request)}` : ''}</span>
+      </p>
 
       {!finished && (
         <div className="request__actions">
           <a className="btn btn--ghost btn--small" href={OFFICE_PHONE_TEL}><Phone size={14} /> {t('card.callCoordinator')}</a>
-          <Link className="btn btn--ghost btn--small" to={helpUrl}>{t('card.getHelp')}</Link>
+          <Link className="btn btn--ghost btn--small" to={helpUrl}><Help size={14} /> {t('card.getHelp')}</Link>
           {request.status === 'new' && (
             <button type="button" className="btn btn--ghost btn--small" disabled={actionBusy}
               onClick={() => { setActionError(''); setDialog('edit'); }}>{t('card.editBooking')}</button>
@@ -471,30 +488,29 @@ export default function CustomerBookingCard({ request, payment, token, onChanged
           )}
           {request.status !== 'cancelled' && (
             <button type="button" className="btn btn--ghost btn--small" disabled={actionBusy}
-              onClick={() => { setActionError(''); setDialog('issue'); }}>{t('card.reportIssue')}</button>
+              onClick={() => { setActionError(''); setDialog('issue'); }}><Flag size={14} /> {t('card.reportIssue')}</button>
           )}
         </div>
       )}
 
       {['accepted', 'in_progress'].includes(request.status) && (
-        <div className="extend-trip">
-          {request.paymentStatus === 'paid' ? (
-            <p className="hint" role="status">{t('card.extendHint')}</p>
-          ) : (
-            <div className="request__actions">
-              <label>{t('card.extendBy')}
-                <select value={extendHours} onChange={(event) => setExtendHours(event.target.value)} aria-label={t('card.extraHours')}>
-                  <option value="1">{t('card.oneHour')}</option>
-                  <option value="2">{t('card.twoHours')}</option>
-                  <option value="3">{t('card.threeHours')}</option>
-                </select>
-              </label>
-              <button type="button" className="btn btn--ghost btn--small" disabled={actionBusy} onClick={doExtend}>
-                {t('card.extendTrip')}
-              </button>
-            </div>
-          )}
-        </div>
+        request.paymentStatus === 'paid' ? (
+          <p className="hint" role="status">{t('card.extendHint')}</p>
+        ) : (
+          <div className="customer-booking__extend">
+            <label>
+              {t('card.extendBy')}
+              <select value={extendHours} onChange={(event) => setExtendHours(event.target.value)} aria-label={t('card.extraHours')}>
+                <option value="1">{t('card.oneHour')}</option>
+                <option value="2">{t('card.twoHours')}</option>
+                <option value="3">{t('card.threeHours')}</option>
+              </select>
+            </label>
+            <button type="button" className="btn btn--dark btn--small" disabled={actionBusy} onClick={doExtend}>
+              {t('card.extendTrip')}
+            </button>
+          </div>
+        )
       )}
 
       {finished && (
@@ -506,17 +522,11 @@ export default function CustomerBookingCard({ request, payment, token, onChanged
               {request.myRating ? `${t('card.yourRatingPrefix')} ${request.myRating.stars}/5 ${t('card.updateTail')}` : t('card.rateThisTrip')}
             </button>
           )}
-          {request.status === 'completed' && request.employee && (
-            <button type="button" className="btn btn--ghost btn--small" disabled={actionBusy || favourites === null}
-              onClick={toggleFavourite}>
-              {isFavourite ? t('card.savedFavourite') : t('card.saveFavourite')}
-            </button>
-          )}
           {request.status !== 'cancelled' && (
             <button type="button" className="btn btn--ghost btn--small" disabled={actionBusy}
-              onClick={() => { setActionError(''); setDialog('issue'); }}>{t('card.reportIssue')}</button>
+              onClick={() => { setActionError(''); setDialog('issue'); }}><Flag size={14} /> {t('card.reportIssue')}</button>
           )}
-          <Link className="btn btn--ghost btn--small" to={helpUrl}>{t('card.getHelp')}</Link>
+          <Link className="btn btn--ghost btn--small" to={helpUrl}><Help size={14} /> {t('card.getHelp')}</Link>
         </div>
       )}
 
@@ -664,10 +674,13 @@ export default function CustomerBookingCard({ request, payment, token, onChanged
         </div>
       )}
 
-      <details className="dashboard-details">
-        <summary>{t('card.bookingDetails')}</summary>
+      <div className="customer-booking__details">
+        <h4>{t('card.bookingDetails')}</h4>
         <AnswerList request={request} />
-      </details>
+      </div>
+          </div>
+        </div>
+      )}
     </li>
   );
 }

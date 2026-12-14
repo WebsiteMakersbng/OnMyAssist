@@ -61,7 +61,7 @@ function ServiceSelect({ id, services, value, onChange, error, currentService })
 function AddEmployeeForm({ areas, services, token, onAdded, onCancel }) {
   useLocale();
   const blank = {
-    displayName: '', username: '', password: '', phone: '', areaId: '', serviceId: '',
+    displayName: '', loginEmail: '', loginMobile: '', password: '', phone: '', areaId: '', serviceId: '',
     licenceNumber: '', verificationStatus: 'pending'
   };
   const [draft, setDraft] = useState(blank);
@@ -78,8 +78,12 @@ function AddEmployeeForm({ areas, services, token, onAdded, onCancel }) {
     setError('');
     setErrors({});
     try {
-      const { displayName, username, password, serviceId } = draft;
-      const payload = { displayName, username, password, serviceIds: serviceId ? [Number(serviceId)] : [] };
+      const { displayName, password, serviceId } = draft;
+      const payload = {
+        displayName, password,
+        loginEmail: draft.loginEmail, loginMobile: draft.loginMobile,
+        serviceIds: serviceId ? [Number(serviceId)] : []
+      };
       if (draft.phone) payload.phone = draft.phone;
       if (draft.licenceNumber) payload.licenceNumber = draft.licenceNumber;
       payload.verificationStatus = draft.verificationStatus;
@@ -109,18 +113,25 @@ function AddEmployeeForm({ areas, services, token, onAdded, onCancel }) {
           <input id="emp-name" value={draft.displayName} onChange={set('displayName')} required />
           {errors.displayName && <p className="field__error">{errors.displayName}</p>}
         </div>
-        <div className="field" data-invalid={invalid('username')}>
-          <label htmlFor="emp-username">{t('login.username')}</label>
-          <input id="emp-username" autoComplete="off" value={draft.username} onChange={set('username')} required />
-          {errors.username && <p className="field__error">{errors.username}</p>}
+        <div className="field" data-invalid={invalid('loginEmail')}>
+          <label htmlFor="emp-login-email">{t('employees.loginEmail')}</label>
+          <input id="emp-login-email" type="email" autoComplete="off" value={draft.loginEmail} onChange={set('loginEmail')} />
+          {errors.loginEmail && <p className="field__error">{errors.loginEmail}</p>}
         </div>
       </div>
       <div className="form__row">
+        <div className="field" data-invalid={invalid('loginMobile')}>
+          <label htmlFor="emp-login-mobile">{t('employees.loginMobile')}</label>
+          <input id="emp-login-mobile" type="tel" autoComplete="off" value={draft.loginMobile} onChange={set('loginMobile')} />
+          {errors.loginMobile && <p className="field__error">{errors.loginMobile}</p>}
+        </div>
         <div className="field" data-invalid={invalid('password')}>
           <label htmlFor="emp-password">{t('login.password')}</label>
           <input id="emp-password" type="password" autoComplete="new-password" value={draft.password} onChange={set('password')} required />
           {errors.password && <p className="field__error">{errors.password}</p>}
         </div>
+      </div>
+      <div className="form__row">
         <div className="field" data-invalid={invalid('phone')}>
           <label htmlFor="emp-phone">
             {t('contact.phone')} <span className="hint">{t('common.optional')}</span>
@@ -128,11 +139,11 @@ function AddEmployeeForm({ areas, services, token, onAdded, onCancel }) {
           <input id="emp-phone" value={draft.phone} onChange={set('phone')} />
           {errors.phone && <p className="field__error">{errors.phone}</p>}
         </div>
-      </div>
-      <div className="field" data-invalid={invalid('licenceNumber')}>
-        <label htmlFor="emp-licence">{t('profile.licenceNumber')} <span className="hint">{t('common.optional')}</span></label>
-        <input id="emp-licence" value={draft.licenceNumber} onChange={set('licenceNumber')} maxLength={64} />
-        {errors.licenceNumber && <p className="field__error">{errors.licenceNumber}</p>}
+        <div className="field" data-invalid={invalid('licenceNumber')}>
+          <label htmlFor="emp-licence">{t('profile.licenceNumber')} <span className="hint">{t('common.optional')}</span></label>
+          <input id="emp-licence" value={draft.licenceNumber} onChange={set('licenceNumber')} maxLength={64} />
+          {errors.licenceNumber && <p className="field__error">{errors.licenceNumber}</p>}
+        </div>
       </div>
       <VerificationSelect id="emp-verification" value={draft.verificationStatus} onChange={set('verificationStatus')} />
       <AreaSelect id="emp-area" value={draft.areaId} areas={areas} onChange={set('areaId')} />
@@ -160,6 +171,8 @@ function EditEmployeeForm({ employee, areas, services, token, onSaved, onCancel 
   const currentService = employee.services?.length === 1 ? employee.services[0] : null;
   const [draft, setDraft] = useState({
     displayName: employee.displayName,
+    loginEmail: employee.loginEmail || '',
+    loginMobile: employee.loginMobile || '',
     phone: employee.phone || '',
     areaId: employee.area ? String(employee.area.id) : '',
     serviceId: currentService ? String(currentService.id) : '',
@@ -186,6 +199,8 @@ function EditEmployeeForm({ employee, areas, services, token, onSaved, onCancel 
     try {
       const payload = {
         displayName: draft.displayName,
+        loginEmail: draft.loginEmail,
+        loginMobile: draft.loginMobile,
         phone: draft.phone,
         areaId: draft.areaId ? Number(draft.areaId) : null,
         serviceIds: draft.serviceId ? [Number(draft.serviceId)] : [],
@@ -226,6 +241,18 @@ function EditEmployeeForm({ employee, areas, services, token, onSaved, onCancel 
           <label htmlFor={`emp-${employee.id}-phone`}>{t('contact.phone')}</label>
           <input id={`emp-${employee.id}-phone`} value={draft.phone} onChange={set('phone')} />
           {errors.phone && <p className="field__error">{errors.phone}</p>}
+        </div>
+      </div>
+      <div className="form__row">
+        <div className="field" data-invalid={invalid('loginEmail')}>
+          <label htmlFor={`emp-${employee.id}-login-email`}>{t('employees.loginEmail')}</label>
+          <input id={`emp-${employee.id}-login-email`} type="email" autoComplete="off" value={draft.loginEmail} onChange={set('loginEmail')} />
+          {errors.loginEmail && <p className="field__error">{errors.loginEmail}</p>}
+        </div>
+        <div className="field" data-invalid={invalid('loginMobile')}>
+          <label htmlFor={`emp-${employee.id}-login-mobile`}>{t('employees.loginMobile')}</label>
+          <input id={`emp-${employee.id}-login-mobile`} type="tel" autoComplete="off" value={draft.loginMobile} onChange={set('loginMobile')} />
+          {errors.loginMobile && <p className="field__error">{errors.loginMobile}</p>}
         </div>
       </div>
       <div className="field" data-invalid={invalid('licenceNumber')}>
@@ -303,7 +330,7 @@ export default function EmployeesPanel({ token, monitor }) {
   const panelError = error || monitor.error;
   const visible = employees.filter((employee) =>
     (!areaFilter || String(employee.area?.id ?? '') === areaFilter) &&
-    [employee.displayName, employee.username, employee.phone].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase()))
+    [employee.displayName, employee.username, employee.phone, employee.loginEmail, employee.loginMobile].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase()))
   );
 
   return (

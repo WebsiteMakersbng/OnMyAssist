@@ -7,6 +7,7 @@ import {
 } from './driver-payment-state.js';
 import { isCapturedPayment, ProviderError, providerId, razorpay, validSignature } from './razorpay.js';
 import { notifyRefundState } from './notifications.js';
+import { notifyFavoriteOffers } from './favorite-dispatch.js';
 
 const closed = (row) => row.status === 'cancelled' || row.payment_status === 'closed_unpaid';
 const open = (row) => row.payment_status === 'online_pending' && !closed(row);
@@ -182,6 +183,11 @@ export async function checkOnlinePayment(id, owner, { checkout = false, confirma
     if (!reconciled) return problem(404, 'Booking not found.');
     const { view, booking } = reconciled;
     try { await notifyRefundState(id); } catch { /* best-effort (AUD-004) */ }
+    // Favourite priority offers started by this payment (spec 0016):
+    // notify after the reconcile transaction commits.
+    if (reconciled.favoriteStart?.recipients?.length) {
+      await notifyFavoriteOffers(id, reconciled.favoriteStart.recipients);
+    }
     if (checkout && closed(booking)) {
       return { httpStatus: 409, ...view, error: 'This booking cannot take an online payment.' };
     }
@@ -239,8 +245,11 @@ export async function processRazorpayEvent(event) {
     if (booking) {
       try {
         const refunds = await refundsInPaymentEvidence(booking, [payment]);
-        await reconcilePayment(booking.id, null, { payments: [payment], refunds });
+        const reconciled = await reconcilePayment(booking.id, null, { payments: [payment], refunds });
         try { await notifyRefundState(booking.id); } catch { /* best-effort (AUD-004) */ }
+        if (reconciled?.favoriteStart?.recipients?.length) {
+          await notifyFavoriteOffers(booking.id, reconciled.favoriteStart.recipients);
+        }
       } catch (error) {
         if (error instanceof ProviderError) await paymentFailure(booking.id, null, error);
         throw error;

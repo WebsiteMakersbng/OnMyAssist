@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { VEHICLE_LABELS } from '../../driverBooking.js';
 import { VEHICLE_GROUPS } from './vehicleDraft.js';
 import VehicleThumbnail from './VehicleThumbnail.jsx';
-import { Check, Chevron } from '../Icons.jsx';
+import { Car, Check, Chevron, Sliders } from '../Icons.jsx';
+
+const GROUP_ICONS = { carType: Car, transmission: Sliders };
 
 // Icons for the built-in launch choices, shown when no admin crop is saved.
 const DEFAULT_ICONS = {
@@ -149,9 +151,10 @@ export default function VehicleFields({ options, vehicle, errors, onSelect, onCo
           : pending === 'unavailable' ? t('vehicle.previousUnavailable') : error;
         const id = `vehicle-${key}`;
         const selected = options[group].find(({ id: choiceId }) => choiceId === vehicle.selections[key]?.id);
+        const GroupIcon = GROUP_ICONS[key];
         return (
           <div key={key} className="field field--half vehicle-field" data-invalid={Boolean(pending || error)}>
-            <label htmlFor={id}>{VEHICLE_LABELS[key]}</label>
+            <label htmlFor={id}>{GroupIcon && <span className="field__label-icon"><GroupIcon size={15} /></span>}{VEHICLE_LABELS[key]}</label>
             <VehicleSelect
               id={id}
               label={VEHICLE_LABELS[key]}

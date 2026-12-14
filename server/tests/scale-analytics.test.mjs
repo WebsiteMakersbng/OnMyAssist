@@ -31,10 +31,10 @@ for (const [key, value] of Object.entries({
   DB_PASSWORD: TEST_DB.password,
   DB_NAME: TEST_DB.database,
   DB_POOL_SIZE: '10',
+  DRIVER_ASSIST_STRUCTURED_BOOKING: 'false',
+  DRIVER_ASSIST_CHECKOUT: 'off',
   NODE_ENV: 'test'
 })) process.env[key] = value;
-delete process.env.DRIVER_ASSIST_STRUCTURED_BOOKING;
-delete process.env.DRIVER_ASSIST_CHECKOUT;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.join(here, '..');

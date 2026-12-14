@@ -36,9 +36,9 @@ describe('public page section colours', () => {
     expect(ruleBody(styles, '.feature--photo')).not.toContain('var(--deep)');
     expect(ruleBody(styles, '.feature--photo > div')).not.toContain('rgba(10, 34, 71, 0.92)');
     expect(ruleBody(publicPages, '.catalog-trust')).toContain('background: #ffffff');
-    expect(ruleBody(publicPages, '.catalog-process')).toContain('background: var(--section-warm)');
+    expect(ruleBody(publicPages, '.catalog-process')).toContain('background: var(--accent-wash)');
     expect(ruleBody(publicPages, '.catalog-browse-band')).toContain('background: #ffffff');
-    expect(ruleBody(publicPages, '.catalog-top')).toContain('background: var(--section-warm)');
+    expect(ruleBody(publicPages, '.catalog-top')).toContain('background: var(--accent-wash)');
     expect(ruleBody(login, '.login-card__aside')).toContain('background: var(--accent-wash)');
     expect(ruleBody(login, '.login-card__aside')).not.toContain('background: radial-gradient');
   });
@@ -48,9 +48,9 @@ describe('public page section colours', () => {
     expect(home).toContain('stroke="#d9a441"');
     expect(ruleBody(styles, '.hero__wave')).toContain('position: absolute');
     expect(ruleBody(styles, '.booking__service')).toContain('#f6d488');
-    expect(ruleBody(styles, '.facts__grid li:nth-child(2)::before')).toContain('background: #8fcbf5');
-    expect(ruleBody(styles, '.facts__grid li:nth-child(3)::before')).toContain('background: #f6d488');
-    expect(ruleBody(styles, '.facts__grid li::after')).toContain('width: 36px');
+    expect(ruleBody(styles, '.facts__grid li:nth-child(2)::before')).toContain('background: #dfe8fc');
+    expect(ruleBody(styles, '.facts__grid li:nth-child(3)::before')).toContain('background: #f0dcfa');
+    expect(ruleBody(styles, '.facts__grid li::after')).toContain('width: 18px');
   });
 
   it('places the service card in the Why bento instead of the office tile', () => {
@@ -66,16 +66,17 @@ describe('public page section colours', () => {
     expect(styles).toContain('.feature--photo.service-tile > img');
   });
 
-  it('alternates white and warm ivory bands down the homepage', () => {
+  it('alternates white and sky blue bands down the homepage', () => {
     expect(ruleBody(styles, '.band')).toContain('background: #ffffff');
-    expect(ruleBody(styles, '.facts')).toContain('background: #e8f5ff');
+    expect(ruleBody(styles, '.facts')).toContain('background: var(--accent-wash)');
     expect(home).toContain('tst-track');
-    expect(styles).toContain('@keyframes tst-scroll');
-    expect(ruleBody(styles, '.band--soft')).toContain('background: var(--section-warm)');
-    expect(home).toContain('className="band" id="vetting"');
-    expect(home).not.toContain('band--soft" id="vetting"');
-    expect(home).toContain('band band--sky">\n        <div className="shell promos">');
-    expect(ruleBody(styles, '.band--sky')).toContain('background: #e8f5ff');
+    expect(ruleBody(styles, '.tst-set')).not.toContain('height: 100%');
+    expect(ruleBody(styles, '.tst-set')).toContain('display: flex');
+    expect(styles).not.toContain('@keyframes tst-scroll');
+    expect(home).toContain('className="band" id="testimonials"');
+    expect(home).toContain('className="band band--sky" id="vetting"');
+    expect(home).toContain('className="band">\n        <div className="shell promos">');
+    expect(ruleBody(styles, '.band--sky')).toContain('background: var(--accent-wash)');
   });
 
   it('styles text-link buttons without native button chrome', () => {

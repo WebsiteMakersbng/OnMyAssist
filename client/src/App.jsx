@@ -18,6 +18,7 @@ const ServicesPage = lazy(() => import('./pages/ServicesPage.jsx'));
 const AboutPage = lazy(() => import('./pages/AboutPage.jsx'));
 const ContactPage = lazy(() => import('./pages/ContactPage.jsx'));
 const BookPage = lazy(() => import('./pages/BookPage.jsx'));
+const ApplyPage = lazy(() => import('./pages/ApplyPage.jsx'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage.jsx'));
 const LoginPage = lazy(() => import('./pages/LoginPage.jsx'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage.jsx'));
@@ -29,6 +30,7 @@ const titles = {
   get '/about'() { return t('title.about'); },
   get '/contact'() { return t('title.contact'); },
   get '/book'() { return t('title.book'); },
+  get '/apply'() { return t('title.apply'); },
   get '/login'() { return t('title.signIn'); },
   '/privacy': 'Privacy policy draft | OnMyAssist',
   '/terms': 'Terms of service draft | OnMyAssist',
@@ -51,6 +53,7 @@ const titles = {
   get '/dashboard/admin/payouts'() { return t('title.adminPayouts'); },
   get '/dashboard/admin/areas'() { return t('title.adminAreas'); },
   get '/dashboard/admin/services'() { return t('title.adminServices'); },
+  get '/dashboard/admin/hiring'() { return t('title.adminHiring'); },
   get '/dashboard/admin/profile'() { return t('title.adminProfile'); },
 };
 
@@ -100,6 +103,7 @@ export default function App() {
               <Route path="/about" element={<AboutPage />} />
               <Route path="/contact" element={<ContactPage />} />
               <Route path="/book" element={<BookPage />} />
+              <Route path="/apply" element={<ApplyPage />} />
               <Route path="/login" element={<LoginPage />} />
               {policyDraftsVisible && (
                 <>

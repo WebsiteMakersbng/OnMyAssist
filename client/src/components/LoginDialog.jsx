@@ -191,7 +191,8 @@ export default function LoginDialog({ serviceName, onSignedIn, onClose, mode = '
           ? t('login.signUp')
           : view === 'forgot' ? t('loginDialog.forgotPasswordTitle')
             : view === 'reset' ? t('login.resetPassword')
-              : entry ? t('loginDialog.signInToBook') : t('loginDialog.signInToSend')}
+              : mode === 'favourites' ? t('booking.signInForFavouriteDrivers')
+                : entry ? t('loginDialog.signInToBook') : t('loginDialog.signInToSend')}
       </h2>
       <p className="muted">
         {creating

@@ -1,5 +1,6 @@
 .catalog-top {
-  background: var(--section-warm);
+  /* Same filled background as the "Know who is coming" feature card. */
+  background: var(--accent-wash);
 }
 
 .catalog-hero {
@@ -13,13 +14,22 @@
 .catalog-hero__badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: 7px;
+  padding: 7px 14px;
+  border: 1px solid rgb(10 34 71 / 10%);
   border-radius: 999px;
-  background: var(--amber-wash);
-  color: var(--accent);
-  font-size: 0.78rem;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 0.72rem;
   font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  box-shadow: 0 2px 10px rgb(10 34 71 / 8%);
+}
+
+.catalog-hero__badge svg {
+  flex: none;
+  color: var(--amber-text);
 }
 
 .catalog-hero h1 {
@@ -30,51 +40,6 @@
   text-wrap: wrap;
 }
 
-.catalog-hero__copy > p:not(.catalog-hero__badge) {
-  max-width: 47ch;
-  color: var(--text-muted);
-}
-
-.catalog-booking {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
-  align-items: end;
-  gap: 8px;
-  padding: 9px;
-  margin-top: 23px;
-  border: 1px solid var(--line);
-  border-radius: 15px;
-  background: var(--bg);
-  box-shadow: var(--shadow-sm);
-}
-
-.catalog-booking label {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  padding-inline: 5px;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-
-.catalog-booking select {
-  width: 100%;
-  min-height: 35px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 0.875rem;
-}
-
-.catalog-booking .btn {
-  min-height: 44px;
-  padding: 8px 11px;
-  font-size: 0.8125rem;
-}
-
-.catalog-hero__browse,
 .catalog-card__book,
 .catalog-trust a {
   display: inline-flex;
@@ -82,13 +47,6 @@
   gap: 8px;
   font-size: 0.875rem;
   font-weight: 800;
-}
-
-.catalog-hero__browse {
-  margin-top: 14px;
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 .catalog-hero__media > img {
@@ -264,7 +222,7 @@
   flex: none;
 }
 
-.catalog-card__book {
+.btn.catalog-card__book {
   justify-content: space-between;
   min-height: 42px;
   padding: 8px 11px;
@@ -273,13 +231,35 @@
   color: var(--accent);
 }
 
-.catalog-card__book:hover {
+.btn.catalog-card__book:hover {
   background: var(--bg-sunk);
+}
+
+/* Driver Assist's Book service button: the galaxy spark treatment, kept
+   full width inside the card. The galaxy button carries its own gold
+   border, which the plain card buttons do not. */
+.catalog-card .galaxy-button {
+  display: grid;
+}
+
+.catalog-card__book--spark {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 42px;
+  padding: 8px 11px;
+  border-radius: 9px;
+}
+
+.catalog-card__book--spark .galaxy__text {
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
 }
 
 .catalog-process {
   padding-block: clamp(36px, 6vw, 68px);
-  background: var(--section-warm);
+  /* Same filled background as the "Know who is coming" feature card. */
+  background: var(--accent-wash);
 }
 
 .catalog-steps {
@@ -493,7 +473,7 @@
   gap: 12px;
   padding: 12px;
   border-radius: var(--radius-control);
-  background: var(--section-warm);
+  background: var(--accent-wash);
 }
 
 .contact-methods .catalog-step {
@@ -516,10 +496,6 @@
 
 .contact-methods a:hover {
   text-decoration: underline;
-}
-
-.contact-panel--booking {
-  background: var(--section-warm);
 }
 
 .contact-panel--booking__icon {

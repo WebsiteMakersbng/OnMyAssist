@@ -3,6 +3,10 @@ import { inTransaction } from './requests.js';
 import { razorpayTestConfig, sqlUtcDate, utcDate } from './checkout-terms.js';
 import { isCapturedPayment, providerId } from './razorpay.js';
 import { bookingNotification } from './notifications.js';
+import {
+  finishFavoriteDispatchTx, hasFavoriteDispatchColumns, startFavoriteDispatchTx
+} from './favorite-dispatch.js';
+import { coverageBlocksDispatch } from './pickup-coverage.js';
 
 const DAY_MS = 86_400_000;
 const knownAttempts = ['created', 'authorized', 'failed', 'captured', 'refunded'];
@@ -11,7 +15,11 @@ const knownRefunds = ['pending', 'processed', 'failed'];
 export const checkoutHeld = (booking) => booking.payment_exception_code &&
   !['provider_unavailable', 'provider_reference_missing', 'provider_amount_outside_limit', 'test_checkout_unavailable']
     .includes(booking.payment_exception_code);
-export const dispatchAllowed = (booking) => booking.payment_method !== 'online' || booking.payment_status === 'paid';
+// Spec 0017: pending or declined pickup coverage blocks every dispatch
+// path regardless of payment; approved and ordinary bookings follow the
+// payment rule alone.
+export const dispatchAllowed = (booking) => !coverageBlocksDispatch(booking)
+  && (booking.payment_method !== 'online' || booking.payment_status === 'paid');
 
 export function paymentView(booking, { processing = false, verified = false } = {}) {
   const provider = razorpayTestConfig();
@@ -66,6 +74,8 @@ export async function cancelPayment(db, booking, staffId = null) {
       ...(booking.payment_status === 'online_pending' && { next_payment_check_at: now })
     })
   });
+  // Cancellation ends any favourite dispatch window (spec 0016).
+  await finishFavoriteDispatchTx(db, booking).catch(() => {});
 }
 
 export async function enforceDeadline(db, booking, now) {
@@ -221,6 +231,7 @@ export async function reconcilePayment(id, owner, evidence = {}) {
     if (verified && !checkoutHeld(booking) && booking.payment_exception_code === expectedException) {
       await updatePayment(db, booking, { payment_exception_code: null });
     }
+    const wasOnlinePending = booking.payment_status === 'online_pending';
     for (const payment of payments) await applyAttempt(db, booking, payment, now);
     // Settle evidence for the current refund before considering a replacement.
     for (const refund of [...refunds].sort((a, b) =>
@@ -250,6 +261,16 @@ export async function reconcilePayment(id, owner, evidence = {}) {
         });
       }
     }
+    // A verified online payment makes a waiting favourite booking
+    // dispatchable: start its priority window now, under this lock,
+    // with the deadline taken from the database clock at this moment
+    // (spec 0016). Retries see payment_status 'paid' already and the
+    // state check inside keeps the window from restarting.
+    let favoriteStart = null;
+    if (wasOnlinePending && booking.payment_status === 'paid' && booking.status !== 'cancelled'
+      && await hasFavoriteDispatchColumns()) {
+      favoriteStart = await startFavoriteDispatchTx(db, booking);
+    }
     const open = booking.payment_status === 'online_pending';
     const [[unresolved]] = open && booking.provider_order_id ? await db.execute(
       `SELECT payment_id FROM driver_payment_attempts
@@ -259,7 +280,7 @@ export async function reconcilePayment(id, owner, evidence = {}) {
     const processing = open && Boolean(unresolved || booking.payment_exception_code ||
       (!booking.provider_order_id && booking.order_claim_expires_at > now));
     await schedulePaymentCheck(db, booking, now);
-    return { booking, staffConflict, view: paymentView(booking, { processing, verified }) };
+    return { booking, staffConflict, favoriteStart, view: paymentView(booking, { processing, verified }) };
   });
 }
 

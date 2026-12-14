@@ -13,7 +13,9 @@ import { publicRouter } from './routes/public.js';
 import { enquiriesRouter } from './routes/enquiries.js';
 import { authRouter } from './routes/auth.js';
 import { payoutsRouter } from './routes/payouts.js';
+import { adminHiringRouter } from './routes/adminHiring.js';
 import { adminRouter } from './routes/admin.js';
+import { hiringRouter } from './routes/hiring.js';
 import { customerRouter } from './routes/customer.js';
 import { isPaymentRequest, limitPaymentRequests, mountRazorpayWebhook, WEBHOOK_PATH } from './routes/payments.js';
 import { employeeRouter } from './routes/employee.js';
@@ -140,9 +142,11 @@ export function createApp() {
   });
 
   app.use('/api/booking/pickup', createPickupRouter());
+  app.use('/api/hiring', hiringRouter);
   app.use('/api', publicRouter);
   app.use('/api/enquiries', enquiriesRouter);
   app.use('/api/auth', authRouter);
+  app.use('/api/admin/hiring', adminHiringRouter);
   app.use('/api/admin/payouts', payoutsRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/customer', customerRouter);
@@ -190,6 +194,9 @@ export function createApp() {
     const paymentRequest = isPaymentRequest(req);
     if (serviceUpdate && (error.type === 'entity.too.large' || error.status === 413)) {
       return res.status(413).json({ error: 'This update is too large. Save image changes in smaller batches.' });
+    }
+    if (req.path.toLowerCase().startsWith('/api/hiring/') && (error.type === 'entity.too.large' || error.status === 413)) {
+      return res.status(413).json({ error: 'Uploaded files exceed the allowed size limit (5 MiB per file, 10 MiB combined).' });
     }
     if (error.type === 'entity.too.large' || error.status === 413) {
       return res.status(413).json({ error: 'Request body too large.' });

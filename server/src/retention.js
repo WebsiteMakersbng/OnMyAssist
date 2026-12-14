@@ -6,6 +6,7 @@
 //   RETENTION_ENQUIRY_DAYS      (default 365)
 //   RETENTION_ASSIGNMENT_DAYS   (default 30)
 import { query } from './db.js';
+import { runHiringRetentionSweep } from './hiring.js';
 
 function daysEnv(name, fallback) {
   const value = Number.parseInt(String(process.env[name] ?? ''), 10);
@@ -68,7 +69,11 @@ export async function runRetentionSweep({ now = new Date() } = {}) {
     phoneOtps: 0,
     notifications: 0,
     enquiriesAnonymised: 0,
-    assignmentsStripped: 0
+    assignmentsStripped: 0,
+    hiringVerifications: 0,
+    hiringExpired: 0,
+    hiringDocumentsPurged: 0,
+    hiringApplicationsAnonymised: 0
   };
   const nowText = dbDateTime(now);
   const cutoff = (days) => dbDateTime(new Date(now.getTime() - days * 86_400_000));
@@ -116,6 +121,13 @@ export async function runRetentionSweep({ now = new Date() } = {}) {
       ]
     );
     counts.assignmentsStripped += 1;
+  }
+
+  try {
+    const hiringCounts = await runHiringRetentionSweep({ now });
+    Object.assign(counts, hiringCounts);
+  } catch (error) {
+    if (error?.code !== 'ER_NO_SUCH_TABLE' && error?.errno !== 1146) throw error;
   }
 
   // Code-only log line: counts carry no personal data (AUD-035).

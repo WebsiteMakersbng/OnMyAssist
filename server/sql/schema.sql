@@ -33,9 +33,20 @@ CREATE TABLE IF NOT EXISTS driver_vehicle_images (
 CREATE TABLE IF NOT EXISTS areas (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
   name VARCHAR(80) NOT NULL,
+  postal_coverage_revision INT UNSIGNED NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uniq_areas_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Spec 0019: each PIN code belongs to one dispatch area. The code is
+-- the primary key, so a second claim on the same code cannot insert.
+CREATE TABLE IF NOT EXISTS area_postal_codes (
+  postal_code CHAR(6) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  area_id INT UNSIGNED NOT NULL,
+  PRIMARY KEY (postal_code),
+  KEY idx_area_postal_codes_area (area_id),
+  CONSTRAINT fk_area_postal_codes_area FOREIGN KEY (area_id) REFERENCES areas (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS users (
@@ -199,6 +210,12 @@ CREATE TABLE IF NOT EXISTS service_requests (
   trip_otp_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
   trip_otp_code VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NULL,
   trip_otp_expires_at DATETIME(6) NULL,
+  favorite_dispatch_state ENUM('waiting', 'priority', 'open', 'finished') NULL,
+  favorite_dispatch_expires_at DATETIME(6) NULL,
+  favorite_dispatch_opened_at DATETIME(6) NULL,
+  pickup_area_text VARCHAR(120) NULL,
+  pickup_coverage_state ENUM('pending', 'approved', 'declined') NULL,
+  pickup_postal_code CHAR(6) CHARACTER SET ascii COLLATE ascii_bin NULL,
   area_id INT UNSIGNED NULL,
   assigned_employee_id INT UNSIGNED NULL,
   status ENUM('new', 'assigned', 'accepted', 'in_progress', 'completed', 'cancelled') NOT NULL DEFAULT 'new',
@@ -213,6 +230,8 @@ CREATE TABLE IF NOT EXISTS service_requests (
   UNIQUE KEY uq_requests_staff_refund (staff_refund_id),
   KEY idx_requests_payment_check (next_payment_check_at, id),
   KEY idx_requests_payment_deadline (payment_status, payment_deadline, id),
+  KEY idx_requests_favorite_dispatch (favorite_dispatch_state, favorite_dispatch_expires_at, id),
+  KEY idx_requests_pickup_coverage (pickup_coverage_state, status, id),
   CONSTRAINT fk_requests_service FOREIGN KEY (service_id) REFERENCES services (id) ON DELETE SET NULL,
   CONSTRAINT fk_requests_customer FOREIGN KEY (customer_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -255,6 +274,7 @@ CREATE TABLE IF NOT EXISTS request_assignments (
   arrived_at DATETIME(6) NULL,
   started_at DATETIME(6) NULL,
   completed_at DATETIME(6) NULL,
+  is_favorite_priority TINYINT(1) NOT NULL DEFAULT 0,
   responded_at TIMESTAMP NULL,
   PRIMARY KEY (id),
   KEY idx_assignments_employee (employee_id, status),
@@ -425,4 +445,115 @@ CREATE TABLE IF NOT EXISTS request_locations (
   KEY idx_request_locations_employee (employee_id),
   CONSTRAINT fk_request_locations_request FOREIGN KEY (request_id) REFERENCES service_requests (id) ON DELETE CASCADE,
   CONSTRAINT fk_request_locations_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Employee job applications (spec 0014): admin-editable jobs/forms,
+-- verified submissions, bounded private documents, and retention.
+CREATE TABLE IF NOT EXISTS hiring_jobs (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  title VARCHAR(160) NOT NULL,
+  description TEXT NOT NULL,
+  status ENUM('open', 'closed') NOT NULL DEFAULT 'closed',
+  service_id INT UNSIGNED NOT NULL,
+  revision INT UNSIGNED NOT NULL DEFAULT 1,
+  fields JSON NOT NULL,
+  demo_key VARCHAR(64) NULL,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_hiring_jobs_demo_key (demo_key),
+  KEY idx_hiring_jobs_status (status, id),
+  CONSTRAINT fk_hiring_jobs_service FOREIGN KEY (service_id) REFERENCES services (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS hiring_applications (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  job_id INT UNSIGNED NOT NULL,
+  submitted_revision INT UNSIGNED NOT NULL,
+  job_title_snapshot VARCHAR(160) NOT NULL,
+  original_service_id INT UNSIGNED NULL,
+  original_service_label VARCHAR(120) NOT NULL,
+  fields_snapshot JSON NOT NULL,
+  applicant_name VARCHAR(120) NULL,
+  mobile_digits VARCHAR(20) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  mobile_display VARCHAR(32) NULL,
+  email_normalized VARCHAR(190) NULL,
+  pending_mobile_key VARCHAR(20) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (IF(state = 'pending', mobile_digits, NULL)) STORED,
+  pending_email_key VARCHAR(190) GENERATED ALWAYS AS (IF(state = 'pending', email_normalized, NULL)) STORED,
+  answers JSON NULL,
+  state ENUM('pending', 'approved', 'rejected', 'expired') NOT NULL DEFAULT 'pending',
+  submitted_at DATETIME(6) NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  closed_at DATETIME(6) NULL,
+  reviewer_id INT UNSIGNED NULL,
+  approved_service_id INT UNSIGNED NULL,
+  employee_id INT UNSIGNED NULL,
+  approval_notification_id INT UNSIGNED NULL,
+  documents_purged_at DATETIME(6) NULL,
+  personal_data_purged_at DATETIME(6) NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_hiring_app_pending_mobile (job_id, pending_mobile_key),
+  UNIQUE KEY uq_hiring_app_pending_email (job_id, pending_email_key),
+  UNIQUE KEY uq_hiring_app_employee (employee_id),
+  KEY idx_hiring_app_state_expires (state, expires_at),
+  KEY idx_hiring_app_closed_docs (state, documents_purged_at, closed_at),
+  KEY idx_hiring_app_closed_personal (state, personal_data_purged_at, closed_at),
+  KEY idx_hiring_app_job_state (job_id, state, submitted_at),
+  CONSTRAINT fk_hiring_app_job FOREIGN KEY (job_id) REFERENCES hiring_jobs (id) ON DELETE CASCADE,
+  CONSTRAINT fk_hiring_app_orig_service FOREIGN KEY (original_service_id) REFERENCES services (id) ON DELETE SET NULL,
+  CONSTRAINT fk_hiring_app_reviewer FOREIGN KEY (reviewer_id) REFERENCES users (id) ON DELETE SET NULL,
+  CONSTRAINT fk_hiring_app_appr_service FOREIGN KEY (approved_service_id) REFERENCES services (id) ON DELETE SET NULL,
+  CONSTRAINT fk_hiring_app_employee FOREIGN KEY (employee_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS hiring_application_documents (
+  id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  application_id INT UNSIGNED NOT NULL,
+  field_id VARCHAR(64) NOT NULL,
+  field_label VARCHAR(120) NOT NULL,
+  safe_filename VARCHAR(255) NOT NULL,
+  media_type VARCHAR(64) NOT NULL,
+  byte_count INT UNSIGNED NOT NULL,
+  sha256_digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  contents MEDIUMBLOB NOT NULL,
+  created_at DATETIME(6) NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_hiring_doc_app_field (application_id, field_id),
+  CONSTRAINT fk_hiring_doc_app FOREIGN KEY (application_id) REFERENCES hiring_applications (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS hiring_contact_verifications (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  job_id INT UNSIGNED NOT NULL,
+  attempt_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  channel ENUM('mobile', 'email') NOT NULL,
+  destination VARCHAR(190) NOT NULL,
+  code_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  attempts INT UNSIGNED NOT NULL DEFAULT 0,
+  verified_at DATETIME(6) NULL,
+  consumed_at DATETIME(6) NULL,
+  send_count INT UNSIGNED NOT NULL DEFAULT 1,
+  last_sent_at DATETIME(6) NOT NULL,
+  created_at DATETIME(6) NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_hiring_verif_scope (job_id, attempt_key, channel),
+  KEY idx_hiring_verif_expires (expires_at),
+  CONSTRAINT fk_hiring_verif_job FOREIGN KEY (job_id) REFERENCES hiring_jobs (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS hiring_submission_attempts (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  job_id INT UNSIGNED NOT NULL,
+  attempt_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  payload_digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  application_id INT UNSIGNED NOT NULL,
+  response_status SMALLINT UNSIGNED NOT NULL DEFAULT 201,
+  response_body JSON NOT NULL,
+  created_at DATETIME(6) NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_hiring_attempt (job_id, attempt_key),
+  KEY idx_hiring_attempt_app (application_id),
+  CONSTRAINT fk_hiring_attempt_job FOREIGN KEY (job_id) REFERENCES hiring_jobs (id) ON DELETE CASCADE,
+  CONSTRAINT fk_hiring_attempt_app FOREIGN KEY (application_id) REFERENCES hiring_applications (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

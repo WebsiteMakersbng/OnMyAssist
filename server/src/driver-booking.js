@@ -208,6 +208,27 @@ export function validateDriverBookingSettings(raw, { requirePricing = false } = 
   return { errors, settings };
 }
 
+// Favourite selection stored on a booking snapshot (spec 0016): the list
+// form is canonical for new submissions; an older singular
+// favoriteEmployeeId reads as a one element list.
+export function favoriteIdsFromSnapshot(snapshot) {
+  const valid = (value) => Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
+  if (Array.isArray(snapshot?.favoriteEmployeeIds)) {
+    const ids = snapshot.favoriteEmployeeIds.map(valid).filter((id) => id != null);
+    return [...new Set(ids)];
+  }
+  const singular = valid(snapshot?.favoriteEmployeeId);
+  return singular == null ? [] : [singular];
+}
+
+// Priority window length (spec 0016): five minutes for Pickup now and
+// trips starting less than one hour away, thirty minutes at one hour
+// or more. An absent schedule uses the Pickup now rule.
+export function favoriteWindowMinutes(scheduleAt, nowMs) {
+  const scheduleMs = scheduleAt ? Date.parse(scheduleAt) : NaN;
+  return Number.isFinite(scheduleMs) && scheduleMs - nowMs >= 3_600_000 ? 30 : 5;
+}
+
 export function driverBookingConflict(driverBookingSettings, quote, ratePerKmPaise) {
   return {
     status: 409,
@@ -243,15 +264,43 @@ export function validateDriverBooking(settings, booking) {
     errors['driverBooking.pickupPin'] = 'Confirm valid pickup coordinates.';
   }
 
-  // Favourite-driver preference (AUD-045): the chosen employee id rides
-  // in the snapshot. checkBooking validates it against the customer's
-  // favourites list (and employee eligibility) with database access.
-  const favoriteEmployeeId = choices.driverPreference?.id === 'favorite'
-    && Number.isInteger(Number(booking.favoriteEmployeeId)) && Number(booking.favoriteEmployeeId) > 0
-    ? Number(booking.favoriteEmployeeId)
-    : null;
-  if (choices.driverPreference?.id === 'favorite' && favoriteEmployeeId == null) {
-    errors['driverBooking.favoriteEmployeeId'] = 'Choose one of your favourite drivers.';
+  // Favourite-driver preference (AUD-045, spec 0016): the chosen driver
+  // ids ride in the snapshot as favoriteEmployeeIds. The singular
+  // favoriteEmployeeId stays readable for older clients and drafts.
+  // Sending both forms in one payload is a field error. checkBooking
+  // validates each id against the customer's favourites list (and
+  // employee eligibility) with database access.
+  const hasSingular = booking.favoriteEmployeeId !== undefined;
+  const hasList = booking.favoriteEmployeeIds !== undefined;
+  if (hasSingular && hasList) {
+    errors['driverBooking.favoriteEmployeeIds'] = 'Choose favourite drivers in one way only, then try again.';
+    errors['driverBooking.favoriteEmployeeId'] = errors['driverBooking.favoriteEmployeeIds'];
+  }
+  const validId = (value) => (
+    (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value.trim())))
+    && Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : null
+  );
+  let favoriteEmployeeIds = null;
+  if (choices.driverPreference?.id === 'favorite' && !errors['driverBooking.favoriteEmployeeIds']) {
+    if (hasList) {
+      const raw = booking.favoriteEmployeeIds;
+      const parsed = Array.isArray(raw) ? raw.map(validId) : null;
+      if (!parsed || parsed.some((id) => id == null)) {
+        const message = 'Choose your favourite drivers from the saved list.';
+        errors['driverBooking.favoriteEmployeeIds'] = message;
+        errors['driverBooking.favoriteEmployeeId'] = message;
+      } else {
+        favoriteEmployeeIds = [...new Set(parsed)];
+      }
+    } else if (hasSingular) {
+      const id = validId(booking.favoriteEmployeeId);
+      if (id != null) favoriteEmployeeIds = [id];
+    }
+    if (!errors['driverBooking.favoriteEmployeeIds'] && !favoriteEmployeeIds?.length) {
+      const message = 'Choose at least one of your favourite drivers.';
+      errors['driverBooking.favoriteEmployeeIds'] = message;
+      errors['driverBooking.favoriteEmployeeId'] = message;
+    }
   }
 
   return {
@@ -259,7 +308,7 @@ export function validateDriverBooking(settings, booking) {
     snapshot: {
       revision: settings.revision,
       choices,
-      ...(favoriteEmployeeId != null && { favoriteEmployeeId }),
+      ...(favoriteEmployeeIds?.length && { favoriteEmployeeIds }),
       ...(pin && { pickupPin: { lat: pin.lat, lng: pin.lng } })
     }
   };

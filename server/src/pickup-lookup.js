@@ -1,4 +1,15 @@
-const areaFields = ['neighbourhood', 'suburb', 'city_district', 'locality', 'city'];
+import { isValidPostalCode, validatePickupAreaText } from '../../shared/pickup-area.mjs';
+
+// Only an Indian PIN code from the structured address counts (spec
+// 0019); anything else reads as no usable code.
+function usablePostalCode(address) {
+  if (String(address?.country_code ?? '').toLowerCase() !== 'in') return null;
+  const code = typeof address?.postcode === 'string' ? address.postcode.trim() : '';
+  return isValidPostalCode(code) ? code : null;
+}
+
+const localityFields = ['neighbourhood', 'suburb', 'quarter', 'locality', 'city_district'];
+const areaFields = [...localityFields, 'city'];
 const areaKey = (value) => typeof value === 'string' ? value.trim().toLowerCase().replace(/\s+/g, ' ') : '';
 
 export function validPickupPoint({ lat, lng }) {
@@ -8,6 +19,13 @@ export function validPickupPoint({ lat, lng }) {
 function usableAddress(value) {
   const address = typeof value === 'string' ? value.trim() : '';
   return address && address.length <= 500 ? address : null;
+}
+
+function pickupAreaNames(address, placeName) {
+  return [placeName, ...localityFields.map((field) => address?.[field])]
+    .map(validatePickupAreaText)
+    .filter(({ ok }) => ok)
+    .map(({ text }) => text);
 }
 
 function providerNumber(value) {
@@ -48,12 +66,14 @@ export async function searchPickup(query, areaName) {
     if (!address || !validPickupPoint(point)) continue;
     const label = usableAddress(entry.display_place) ?? address;
     const local = area && areaFields.some((field) => areaKey(entry.address?.[field]) === area);
-    (local ? preferred : other).push({ label, address, ...point });
+    const placeName = entry.class === 'place' && localityFields.includes(entry.type)
+      ? entry.address?.name ?? entry.display_place : undefined;
+    (local ? preferred : other).push({ label, address, ...point, areaNames: pickupAreaNames(entry.address, placeName) });
   }
   return [...preferred, ...other].slice(0, 5);
 }
 
 export async function reversePickup({ lat, lng }) {
-  const result = await lookup('https://us1.locationiq.com/v1/reverse', { lat, lon: lng, format: 'json' });
-  return usableAddress(result?.display_name);
+  const result = await lookup('https://us1.locationiq.com/v1/reverse', { lat, lon: lng, format: 'json', addressdetails: 1 });
+  return { address: usableAddress(result?.display_name), areaNames: pickupAreaNames(result?.address), postalCode: usablePostalCode(result?.address) };
 }

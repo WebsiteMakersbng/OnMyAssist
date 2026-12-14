@@ -67,7 +67,8 @@
   flex-direction: column-reverse;
   padding: 16px;
   border-radius: var(--radius-control);
-  background: var(--section-warm);
+  /* Same filled background as the section bands. */
+  background: var(--accent-wash);
   text-align: center;
 }
 
@@ -83,8 +84,8 @@
 }
 
 .about-vetting {
-  padding-top: 0;
-  background: var(--section-warm);
+  /* Same filled background as the homepage bands. */
+  background: var(--accent-wash);
 }
 
 .about-heading {

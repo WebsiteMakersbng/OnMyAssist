@@ -102,8 +102,9 @@ export default function ContactPage() {
           <p className="contact-page-hero__hours"><Clock size={16} /> {t('contact.hours')}</p>
         </div>
       </section>
-      <div className="shell catalog-process">
-        <div className="contact-grid">
+      <section className="catalog-process">
+        <div className="shell">
+          <div className="contact-grid">
           <section className="contact-panel" id="enquiry" aria-labelledby="enquiry-title">
             <div className="catalog-heading">
               <h2 id="enquiry-title">{t('common.sendEnquiry')}</h2>
@@ -278,7 +279,8 @@ export default function ContactPage() {
             </div>
           </aside>
         </div>
-      </div>
+        </div>
+      </section>
     </div>
   );
 }

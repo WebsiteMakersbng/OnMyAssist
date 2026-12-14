@@ -13,8 +13,11 @@ import { formatWait, isDispatchable, needsReassignment, slaBreached, STATUS_LABE
 import { ISSUE_CATEGORY_LABELS } from './IssuesPanel.jsx';
 
 import StatusBoard from './StatusBoard.jsx';
+import { Calendar, Car, Check, Clock, Close, Refresh, User } from '../../components/Icons.jsx';
 
 const ASSIGNMENT_LABELS = { pending: t('adminStatus.assigned'), accepted: t('outcome.accepted'), declined: t('outcome.declined'), cancelled: t('outcome.withdrawn') };
+
+const STATUS_ICONS = { new: User, assigned: Clock, accepted: Check, in_progress: Refresh, completed: Check, cancelled: Close };
 
 function clockOf(value) {
   return new Date(value).toLocaleTimeString(localeBcp47(), { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -33,6 +36,32 @@ function AssignmentTimeline({ assignments }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+function FavoriteDispatchStatus({ request }) {
+  const favorite = request.favoriteDispatch;
+  if (!favorite?.state) return null;
+  const when = (value) => value
+    ? new Date(value).toLocaleString(localeBcp47(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
+    : null;
+  return (
+    <div className="favourite-dispatch-status">
+      <p className="hint">
+        Favourite dispatch: <strong>{favorite.state}</strong>
+        {favorite.expiresAt && <> · window ends {when(favorite.expiresAt)}</>}
+        {favorite.openedAt && <> · opened to all drivers {when(favorite.openedAt)}</>}
+      </p>
+      {favorite.selected?.length > 0 && (
+        <ul className="assign-timeline" aria-label="Favourite driver offers">
+          {favorite.selected.map((entry) => (
+            <li key={entry.employeeId}>
+              <strong>{entry.displayName || entry.employeeId}</strong> · {entry.outcome}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -171,7 +200,7 @@ export function FlagIssueDialog({ request, token, onClose, onFlagged }) {
   );
 }
 
-function RequestRow({ request, token, onAssign, onPatch, onPayment, onFlag, onEdit, busy, now, slaMinutes }) {
+function RequestRow({ request, token, onAssign, onPatch, onPayment, onFlag, onEdit, onCoverage, busy, now, slaMinutes }) {
   useLocale();
   const [confirmation, setConfirmation] = useState(null);
   const [notesOpened, setNotesOpened] = useState(false);
@@ -184,19 +213,45 @@ function RequestRow({ request, token, onAssign, onPatch, onPayment, onFlag, onEd
     : t('requests.assignWord');
   const selected = confirmation?.current === request.status ? confirmation : null;
   const assignmentPending = ['new', 'assigned'].includes(request.status);
+  const customerInitials = (request.customer?.displayName || '').trim().split(/\s+/).slice(0, 2)
+    .map((word) => word[0] || '').join('').toUpperCase();
+  const StatusIcon = STATUS_ICONS[request.status] || Close;
 
   function confirm(next, label, impact) {
     setConfirmation({ current: request.status, next, label, impact });
   }
 
   return (
-    <li className="dispatch-row" aria-busy={busy || undefined}>
+    <li className="dispatch-row" data-stage={request.status} aria-busy={busy || undefined}>
       <div className="dispatch-summary">
-        <div><strong>{request.serviceName}</strong><small>{request.reference} · {request.area?.name || t('adminOverview.noArea')}</small></div>
-        <div><strong>{request.customer?.displayName}</strong><small>{new Date(request.createdAt).toLocaleDateString(localeBcp47(), { day: 'numeric', month: 'short', year: 'numeric' })} · {clockOf(request.createdAt)}</small></div>
-        <div><span className="dispatch-badge" data-stage={request.status}>{STATUS_LABELS[request.status]}</span>
+        <div className="dispatch-service-cell">
+          <span className="dispatch-service-icon" aria-hidden="true"><Car size={36} /></span>
+          <div>
+            <strong>{request.serviceName}</strong>
+            <small>{request.reference} · {request.pickupAreaText ? `${t('booking.pickupArea')}: ${request.pickupAreaText}` : request.pickupPostalCode ? `${t('booking.pickupPostalCode')}: ${request.pickupPostalCode}` : request.area?.name || t('adminOverview.noArea')}</small>
+            <PaymentStatus request={request} />
+          </div>
+        </div>
+        <div className="dispatch-customer">
+          <span className="dispatch-avatar" aria-hidden="true">{customerInitials}</span>
+          <div>
+            <strong>{request.customer?.displayName}</strong>
+            <small className="dispatch-date"><Calendar size={14} /><span>{new Date(request.createdAt).toLocaleDateString(localeBcp47(), { day: 'numeric', month: 'short', year: 'numeric' })} · {clockOf(request.createdAt)}</span></small>
+          </div>
+        </div>
+        <div><span className="dispatch-badge" data-stage={request.status}><StatusIcon size={14} />{STATUS_LABELS[request.status]}</span>
           <small>{request.employee?.displayName || (request.assignments?.at(-1)?.status === 'declined' ? t('requests.previousDeclined') : '')}</small>
           {request.assignedByName && <small>Assigned by {request.assignedByName}</small>}
+          {request.favoriteDispatch?.state && (
+            <small>Favourite dispatch: {request.favoriteDispatch.state}</small>
+          )}
+          {request.pickupCoverageState && (
+            <small>{t(request.pickupCoverageState === 'pending'
+              ? 'card.pickupCoveragePending'
+              : request.pickupCoverageState === 'approved'
+                ? 'card.pickupCoverageConfirmed'
+                : 'card.pickupCoverageDeclined')}</small>
+          )}
           {['new', 'assigned'].includes(request.status) && (
             <small className={slaBreached(request, slaMinutes, now) ? 'sla-breach' : undefined}>
               {request.status === 'new' ? t('requests.waitingWord') : t('adminStatus.assigned')} {formatWait(waitMinutes(request, now))}
@@ -204,20 +259,25 @@ function RequestRow({ request, token, onAssign, onPatch, onPayment, onFlag, onEd
             </small>
           )}
         </div>
-        {assignmentPending && <div className="dispatch-summary__action">
-          {dispatchable
+        <div className="dispatch-summary__action">
+          {assignmentPending && (dispatchable
             ? <button type="button" className="btn btn--small" disabled={busy}
               onClick={() => onAssign(request, assignmentAction)}>{assignmentAction} driver</button>
-            : <span className="dispatch-payment-note">{t('requests.awaitingOnlinePayment')}</span>}
-        </div>}
+            : <span className="dispatch-payment-note">{t('requests.awaitingOnlinePayment')}</span>)}
+          <button type="button" className="icon-btn" aria-label={t('requests.rowActions')}
+            onClick={(event) => {
+              const details = event.currentTarget.closest('li')?.querySelector('details.dispatch-details');
+              if (details) { details.open = true; details.querySelector('summary')?.focus(); }
+            }}>⋮</button>
+        </div>
       </div>
-      <PaymentStatus request={request} />
       {exception && <p className="alert">{PAYMENT_EXCEPTIONS[exception] || exception}</p>}
       <details className="dispatch-details" onToggle={(event) => { if (event.target.open) setNotesOpened(true); }}><summary>{t('card.bookingDetails')}</summary>
         <p>{request.driverBookingSnapshot?.pricing && t('review.hourlySubtotalSpace')}{formatRate(request.priceAmount)} · {formatDuration(request.durationMinutes)} {request.employee?.phone && ' · ' + request.employee.phone}</p>
         <AnswerList request={request} dispatch />
         <DispatchPayment request={request} busy={busy} onPayment={onPayment} />
         <AssignmentTimeline assignments={request.assignments} />
+        <FavoriteDispatchStatus request={request} />
         {notesOpened && <RequestNotesThread request={request} token={token} />}
         {selected ? <div className="dashboard-confirm">
           <p><strong>{selected.label} {request.reference}?</strong> {selected.impact}</p>
@@ -259,6 +319,30 @@ function RequestRow({ request, token, onAssign, onPatch, onPayment, onFlag, onEd
             >
               {t('common.cancel')}
             </button>
+          )}
+          {request.pickupCoverageState === 'pending' && request.status === 'new' && (
+            <>
+              <button
+                type="button"
+                className="btn btn--small"
+                onClick={() => onCoverage(request, 'approve')}
+                disabled={busy}
+              >
+                {t('requests.approvePickup')}
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost btn--small btn--danger"
+                onClick={() => {
+                  if (window.confirm(`${t('requests.declinePickup')} ${request.reference}? ${t('card.pickupCoverageDeclinedText')}`)) {
+                    onCoverage(request, 'decline');
+                  }
+                }}
+                disabled={busy}
+              >
+                {t('requests.declinePickup')}
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -370,19 +454,41 @@ export default function RequestsPanel({ token, monitor }) {
     }
   }
 
+  async function coverageAction(request, decision) {
+    setBusyFor(request.id, true);
+    setError('');
+    try {
+      const data = await api(`/admin/requests/${request.id}/pickup-coverage`, {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ decision })
+      });
+      replaceRequest(data.request);
+      return true;
+    } catch (failure) {
+      if (failure.request) replaceRequest(failure.request);
+      setError(failure.message);
+      return false;
+    } finally {
+      setBusyFor(request.id, false);
+    }
+  }
+
   const service = params.get(t('adminOverview.serviceWord')) || '';
   const search = params.get('q') || '';
   const readyOnly = filter === 'new' && params.get('ready') === '1';
+  const coveragePendingOnly = params.get('coveragePending') === '1';
   const serviceKey = (item) => String(item.serviceId ?? item.serviceName);
   const services = new Map((requests || []).map((item) => [serviceKey(item), item.serviceName]));
   for (const entry of catalog) services.set(String(entry.id), entry.name);
   const matching = (requests || []).filter((item) =>
     (!service || serviceKey(item) === service) && (!reference || item.reference === reference) &&
-    [item.reference, item.customer?.displayName, item.employee?.displayName, item.area?.name, item.serviceName]
+    [item.reference, item.customer?.displayName, item.employee?.displayName, item.area?.name, item.pickupAreaText, item.pickupPostalCode, item.serviceName]
       .some((value) => value?.toLowerCase().includes(search.trim().toLowerCase()))
   );
   const filtered = matching.filter((item) =>
     (filter === 'all' || item.status === filter) && (!readyOnly || isDispatchable(item))
+    && (!coveragePendingOnly || item.pickupCoverageState === 'pending')
   );
   const visible = oldestFirst
     ? [...filtered].sort((a, b) => new Date(waitStartedAt(a)).getTime() - new Date(waitStartedAt(b)).getTime())
@@ -395,12 +501,35 @@ export default function RequestsPanel({ token, monitor }) {
     next.delete('reference');
     setParams(next, { replace: true });
   }
+  function exportCsv() {
+    const rows = [
+      ['Reference', 'Service', 'Area', 'Customer', 'Received', 'Status', 'Driver', 'Amount'],
+      ...visible.map((item) => [
+        item.reference, item.serviceName, item.pickupAreaText || item.pickupPostalCode || item.area?.name || '',
+        item.customer?.displayName || '', item.createdAt, STATUS_LABELS[item.status] || item.status,
+        item.employee?.displayName || '', item.priceAmount ?? ''
+      ])
+    ];
+    const csv = rows.map((row) => row.map((value) => `"${String(value ?? '').replaceAll('"', '""')}"`).join(',')).join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'requests.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
   return (
-    <section className="dash-section">
+    <>
+      {requests && <StatusBoard requests={matching} params={params} />}
+      <section className="dash-section">
       <div className="dash-section__head">
         <h2>{t('requests.findRequests')}</h2>
-        {updatedAt && <span className="muted admin-updated">{t('common.updated')} {updatedAt.toLocaleTimeString(localeBcp47(), { hour12: false })}</span>}
+        <span className="admin-section__tools">
+          {updatedAt && <span className="muted admin-updated">{t('common.updated')} {updatedAt.toLocaleTimeString(localeBcp47(), { hour12: false })}</span>}
+          <button type="button" className="icon-btn" onClick={refresh} aria-label={t('requests.retryQueue')}><Refresh size={16} /></button>
+          <button type="button" className="btn btn--ghost btn--small" onClick={exportCsv}>{t('requests.export')}</button>
+        </span>
       </div>
 
       {error && (
@@ -419,7 +548,6 @@ export default function RequestsPanel({ token, monitor }) {
           onChange={(event) => changeFilter('q', event.target.value)} /></label>
         {params.size > 0 && <button type="button" className="chip" onClick={() => setParams({})}>{t('common.resetFilters')}</button>}
       </div>
-      {requests && <StatusBoard requests={matching} params={params} />}
       {declinedReassignment > 0 && <p className="dispatch-payment-note">{declinedReassignment} declined, needs reassignment</p>}
       {flagMessage && <p role="status">{flagMessage}</p>}
       <div className="dispatch-results">
@@ -427,6 +555,8 @@ export default function RequestsPanel({ token, monitor }) {
           onClick={() => setOldestFirst((current) => !current)}>{t('requests.oldestFirst')}</button>
         {filter === 'new' && <button type="button" className="chip" aria-pressed={readyOnly}
           onClick={() => changeFilter('ready', readyOnly ? '' : '1')}>{t('requests.readyOnly')}</button>}
+        <button type="button" className="chip" aria-pressed={coveragePendingOnly}
+          onClick={() => changeFilter('coveragePending', coveragePendingOnly ? '' : '1')}>{t('card.pickupCoveragePending')}</button>
       </div>
       {reference && (
         <p className="admin-reference">Showing {reference}{' '}
@@ -454,7 +584,7 @@ export default function RequestsPanel({ token, monitor }) {
       <ul className="dispatch-list">
         {visible.map((request) => (
           <RequestRow key={request.id} request={request} token={token} onAssign={(target, action) => setAssigning({ target, action })}
-            onPatch={patchStatus} onPayment={paymentAction} onFlag={(target) => setFlagging(target)}
+            onPatch={patchStatus} onPayment={paymentAction} onCoverage={coverageAction} onFlag={(target) => setFlagging(target)}
             onEdit={(target) => setEditing(target)}
             busy={Boolean(busyIds[request.id])} now={now} slaMinutes={monitor.slaMinutes} />
         ))}
@@ -498,6 +628,7 @@ export default function RequestsPanel({ token, monitor }) {
           onAssigned={handleAssigned}
         />
       )}
-    </section>
+      </section>
+    </>
   );
 }

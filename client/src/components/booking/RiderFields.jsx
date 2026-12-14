@@ -11,6 +11,7 @@ import {
   riderChoices,
   validateContactForm
 } from './riderDraft.js';
+import { IdCard, Phone, Pin, Users } from '../Icons.jsx';
 
 function emptyForm() {
   return { name: '', phone: '', city: '' };
@@ -164,10 +165,13 @@ export default function RiderFields({
   return (
     <div className="fields rider-fields">
       <div className="field" data-invalid={Boolean(riderErrors.rider || (!rider?.copy && (nameError || phoneError || cityError)))}>
-        <label htmlFor={`${baseId}-choice`}>{t('rider.whoIsTripFor')}</label>
-        <select
-          id={`${baseId}-choice`}
-          ref={selectRef}
+        <label htmlFor={`${baseId}-choice`}><span className="field__label-icon"><Users size={15} /></span>{t('rider.whoIsTripFor')}</label>
+        <div className="field__control-wrap">
+          <span className="field__control-icon"><Users size={16} /></span>
+          <select
+            id={`${baseId}-choice`}
+            className="has-control-icon"
+            ref={selectRef}
           value={listValue}
           disabled={readOnly || (!canPickSelf && !canPickContact)}
           aria-invalid={Boolean(riderErrors.rider)}
@@ -184,7 +188,8 @@ export default function RiderFields({
             </option>
           ))}
           {canPickContact && <option value={ADD_CONTACT}>{t('rider.addContactEllipsis')}</option>}
-        </select>
+          </select>
+        </div>
         {riderErrors.rider && <p className="field__error" id={`${baseId}-choice-error`}>{riderErrors.rider}</p>}
         {loading && <p className="hint" role="status">{t('rider.loadingContacts')}</p>}
         {failed && (
@@ -208,18 +213,22 @@ export default function RiderFields({
           </div>
         ) : (
           <div className="field" data-invalid={Boolean(selfPhoneError)}>
-            <label htmlFor={`${baseId}-self-phone`}>{t('rider.yourMobile')}</label>
-            <input
-              id={`${baseId}-self-phone`}
-              type="tel"
-              maxLength={20}
-              required
-              value={selfPhone}
-              autoComplete="tel"
-              aria-invalid={Boolean(selfPhoneError)}
-              aria-describedby={selfPhoneError ? `${baseId}-self-phone-error` : `${baseId}-self-phone-hint`}
-              onChange={(event) => onSelfPhoneChange(event.target.value)}
-            />
+            <label htmlFor={`${baseId}-self-phone`}><span className="field__label-icon"><Phone size={15} /></span>{t('rider.yourMobile')}</label>
+            <div className="field__control-wrap">
+              <span className="field__control-icon"><Phone size={16} /></span>
+              <input
+                id={`${baseId}-self-phone`}
+                className="has-control-icon"
+                type="tel"
+                maxLength={20}
+                required
+                value={selfPhone}
+                autoComplete="tel"
+                aria-invalid={Boolean(selfPhoneError)}
+                aria-describedby={selfPhoneError ? `${baseId}-self-phone-error` : `${baseId}-self-phone-hint`}
+                onChange={(event) => onSelfPhoneChange(event.target.value)}
+              />
+            </div>
             <p className="hint" id={`${baseId}-self-phone-hint`}>
               {t('rider.tripOnlyNote')}
             </p>
@@ -297,43 +306,55 @@ export default function RiderFields({
           <p className="hint">{t('rider.savedAvailableNote')}</p>
           {actionError && <p className="alert" role="alert">{actionError}</p>}
           <div className="field" data-invalid={Boolean(formErrors.name)}>
-            <label htmlFor={`${baseId}-name`}>{t('rider.contactName')}</label>
-            <input
-              id={`${baseId}-name`}
-              value={form.name}
-              maxLength={120}
-              autoComplete="off"
-              aria-invalid={Boolean(formErrors.name)}
-              aria-describedby={formErrors.name ? `${baseId}-name-error` : undefined}
-              onChange={(event) => setForm({ ...form, name: event.target.value })}
-            />
+            <label htmlFor={`${baseId}-name`}><span className="field__label-icon"><IdCard size={15} /></span>{t('rider.contactName')}</label>
+            <div className="field__control-wrap">
+              <span className="field__control-icon"><IdCard size={16} /></span>
+              <input
+                id={`${baseId}-name`}
+                className="has-control-icon"
+                value={form.name}
+                maxLength={120}
+                autoComplete="off"
+                aria-invalid={Boolean(formErrors.name)}
+                aria-describedby={formErrors.name ? `${baseId}-name-error` : undefined}
+                onChange={(event) => setForm({ ...form, name: event.target.value })}
+              />
+            </div>
             {formErrors.name && <p className="field__error" id={`${baseId}-name-error`}>{formErrors.name}</p>}
           </div>
           <div className="field" data-invalid={Boolean(formErrors.phone)}>
-            <label htmlFor={`${baseId}-phone`}>{t('register.mobileNumber')}</label>
-            <input
-              id={`${baseId}-phone`}
-              type="tel"
-              maxLength={20}
-              value={form.phone}
-              autoComplete="off"
-              aria-invalid={Boolean(formErrors.phone)}
-              aria-describedby={formErrors.phone ? `${baseId}-phone-error` : undefined}
-              onChange={(event) => setForm({ ...form, phone: event.target.value })}
-            />
+            <label htmlFor={`${baseId}-phone`}><span className="field__label-icon"><Phone size={15} /></span>{t('register.mobileNumber')}</label>
+            <div className="field__control-wrap">
+              <span className="field__control-icon"><Phone size={16} /></span>
+              <input
+                id={`${baseId}-phone`}
+                className="has-control-icon"
+                type="tel"
+                maxLength={20}
+                value={form.phone}
+                autoComplete="off"
+                aria-invalid={Boolean(formErrors.phone)}
+                aria-describedby={formErrors.phone ? `${baseId}-phone-error` : undefined}
+                onChange={(event) => setForm({ ...form, phone: event.target.value })}
+              />
+            </div>
             {formErrors.phone && <p className="field__error" id={`${baseId}-phone-error`}>{formErrors.phone}</p>}
           </div>
           <div className="field" data-invalid={Boolean(formErrors.city)}>
-            <label htmlFor={`${baseId}-city`}>{t('rider.city')}</label>
-            <input
-              id={`${baseId}-city`}
-              maxLength={RIDER_CITY_MAX_LENGTH}
-              value={form.city}
-              autoComplete="address-level2"
-              aria-invalid={Boolean(formErrors.city)}
-              aria-describedby={formErrors.city ? `${baseId}-city-error` : undefined}
-              onChange={(event) => setForm({ ...form, city: event.target.value })}
-            />
+            <label htmlFor={`${baseId}-city`}><span className="field__label-icon"><Pin size={15} /></span>{t('rider.city')}</label>
+            <div className="field__control-wrap">
+              <span className="field__control-icon"><Pin size={16} /></span>
+              <input
+                id={`${baseId}-city`}
+                className="has-control-icon"
+                maxLength={RIDER_CITY_MAX_LENGTH}
+                value={form.city}
+                autoComplete="address-level2"
+                aria-invalid={Boolean(formErrors.city)}
+                aria-describedby={formErrors.city ? `${baseId}-city-error` : undefined}
+                onChange={(event) => setForm({ ...form, city: event.target.value })}
+              />
+            </div>
             {formErrors.city && <p className="field__error" id={`${baseId}-city-error`}>{formErrors.city}</p>}
           </div>
           <div className="rider-fields__actions">

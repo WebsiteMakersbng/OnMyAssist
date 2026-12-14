@@ -20,11 +20,12 @@ export const NOTIFICATION_TYPES = [
   'booking_created', 'booking_updated', 'offer_sent', 'offer_accepted', 'offer_expired', 'job_started', 'job_completed',
   'job_arrived', 'job_cancel_requested',
   'booking_cancelled', 'payment_pending', 'payment_deadline_reminder', 'refund_due',
-  'refund_issued', 'enquiry_received', 'enquiry_reply', 'password_reset', 'phone_otp'
+  'refund_issued', 'enquiry_received', 'enquiry_reply', 'password_reset', 'phone_otp',
+  'hiring_verification', 'hiring_approved'
 ];
 export const NOTIFICATION_CHANNELS = ['email', 'sms', 'whatsapp'];
 // Security codes must always be delivered; preferences never skip them.
-const SECURITY_TYPES = new Set(['password_reset', 'phone_otp']);
+const SECURITY_TYPES = new Set(['password_reset', 'phone_otp', 'hiring_verification']);
 
 function requestReference(id) {
   return `REQ-${String(id).padStart(5, '0')}`;
@@ -196,6 +197,20 @@ export function renderNotification(type, data = {}) {
       add(data.code || '');
       add('It expires shortly. Never share this code with anyone.');
       break;
+    case 'hiring_verification':
+      subject = 'Your OnMyAssist application verification code';
+      add(data.jobTitle ? `Your verification code for ${data.jobTitle} is:` : 'Your application verification code is:');
+      add(data.code || '');
+      add('It expires shortly. Never share this code with anyone.');
+      break;
+    case 'hiring_approved': {
+      subject = 'Your OnMyAssist driver application is approved';
+      add(`Hello${data.name ? ` ${data.name}` : ''}, your application${data.jobTitle ? ` for ${data.jobTitle}` : ''} has been approved${data.serviceName ? ` for ${data.serviceName}` : ''}.`);
+      const origin = config.corsOrigins.find((value) => /^https?:\/\//i.test(value) && URL.canParse(value));
+      const path = '/login?role=employee';
+      add(`Visit the Driver sign in page (${origin ? new URL(path, origin).href : path}), select Forgot password?, and enter your verified mobile number or email address to set your first password.`);
+      break;
+    }
     default:
       subject = ref ? `Update on booking ${ref}` : subject;
       add(data.message || 'You have an update from OnMyAssist.');
@@ -209,8 +224,11 @@ export function setNotificationSender(sender) {
   injectedSender = typeof sender === 'function' ? sender : null;
 }
 
-function webhookUrlFor(type) {
+function webhookUrlFor(type, channel) {
   if (process.env.NOTIFY_WEBHOOK_URL) return process.env.NOTIFY_WEBHOOK_URL;
+  if (channel === 'sms' && (type === 'password_reset' || type === 'hiring_verification') && process.env.PHONE_OTP_WEBHOOK_URL) {
+    return process.env.PHONE_OTP_WEBHOOK_URL;
+  }
   if (type === 'password_reset') return process.env.PASSWORD_RESET_WEBHOOK_URL || null;
   if (type === 'phone_otp') return process.env.PHONE_OTP_WEBHOOK_URL || null;
   return null;
@@ -300,11 +318,15 @@ async function sendRow(row) {
       subject: row.subject, body: row.body, userId: row.user_id, requestId: row.request_id
     });
   }
-  const webhook = webhookUrlFor(row.type);
+  const webhook = webhookUrlFor(row.type, row.channel);
   if (webhook) return sendViaWebhook(row, webhook);
   if (row.channel === 'email' && process.env.SMTP_HOST) return sendViaSmtp(row);
   if (config.env !== 'production') {
-    console.log(`[notify] ${row.channel} to=${row.destination} subject=${row.subject} body=${String(row.body || '').slice(0, 300)}`);
+    if (SECURITY_TYPES.has(row.type)) {
+      console.log(`[notify] ${row.channel} type=${row.type} subject=${row.subject}`);
+    } else {
+      console.log(`[notify] ${row.channel} to=${row.destination} subject=${row.subject} body=${String(row.body || '').slice(0, 300)}`);
+    }
     return undefined;
   }
   throw new Error('no_provider_configured');
@@ -579,6 +601,10 @@ export function startNotificationWorker() {
       try {
         const { expireStaleOffers } = await import('./offers.js');
         await expireStaleOffers();
+        // Favourite dispatch starts and window expiries (spec 0016)
+        // ride the same tick; list reads also sweep.
+        const { sweepFavoriteDispatch } = await import('./favorite-dispatch.js');
+        await sweepFavoriteDispatch();
       } catch {
         // Best-effort sweep; list reads also expire stale offers.
       }

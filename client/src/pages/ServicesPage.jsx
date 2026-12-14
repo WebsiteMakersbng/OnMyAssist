@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { formatDuration, formatQuantity, formatRate, paymentTimingLabel } from '../api.js';
-import { useAreas } from '../useAreas.js';
 import { useServices } from '../useServices.js';
 import { ArrowRight, Calendar, Check, Pin, Shield } from '../components/Icons.jsx';
 import GalaxyButton from '../components/GalaxyButton.jsx';
@@ -39,7 +38,7 @@ function ServiceCard({ service }) {
                   </ul>
                 )}
               </details>
-              <Link className="btn btn--press catalog-card__book" to={`/contact?service=${encodeURIComponent(service.slug)}`} aria-label={`${t('services.notifyMeAbout')} ${service.name}`}>
+              <Link className="btn catalog-card__book" to={`/contact?service=${encodeURIComponent(service.slug)}`} aria-label={`${t('services.notifyMeAbout')} ${service.name}`}>
                 {t('services.notifyMe')} <ArrowRight size={16} />
               </Link>
             </>
@@ -62,9 +61,9 @@ function ServiceCard({ service }) {
                 )}
                 <p><strong>{t('services.payment')}</strong> · {paymentTimingLabel(service.paymentTiming)}</p>
               </details>
-              <Link className="btn btn--press catalog-card__book" to={`/book?service=${encodeURIComponent(service.slug)}`} aria-label={`${t('common.book')} ${service.name}`}>
+              <GalaxyButton to={`/book?service=${encodeURIComponent(service.slug)}`} className="catalog-card__book--spark" ariaLabel={`${t('common.book')} ${service.name}`}>
                 {t('services.bookService')} <ArrowRight size={16} />
-              </Link>
+              </GalaxyButton>
             </>
           )}
         </div>
@@ -76,22 +75,11 @@ function ServiceCard({ service }) {
 export default function ServicesPage() {
   useLocale();
   const { services, state } = useServices();
-  const { areas } = useAreas();
   const { hash } = useLocation();
-  const navigate = useNavigate();
 
   useEffect(() => {
     if (state === 'ready' && hash) document.getElementById(hash.slice(1))?.scrollIntoView();
   }, [state, hash]);
-
-  function startBooking(event) {
-    event.preventDefault();
-    const params = new URLSearchParams();
-    for (const [key, value] of new FormData(event.currentTarget)) {
-      if (value) params.set(key, value);
-    }
-    navigate(`/book?${params}`);
-  }
 
   return (
     <div className="public-page">
@@ -101,34 +89,14 @@ export default function ServicesPage() {
             <div className="catalog-hero__copy">
               <p className="catalog-hero__badge"><Pin size={15} /> {t('services.servingHyderabadHeading')}</p>
               <h1>{t('services.vettedDriverHeading')}</h1>
-              <p className="catalog-hero__description">{t('services.vettedDriverText')}</p>
-              {services.some((service) => service.bookable !== false) && (
-                <form className="catalog-booking" aria-label={t('services.startABooking')} onSubmit={startBooking}>
-                  <label>
-                    {t('contact.serviceLabel')}
-                    <select name="service" defaultValue={services.find((service) => service.bookable !== false)?.slug}>
-                      {services.filter((service) => service.bookable !== false).map((service) => <option key={service.slug} value={service.slug}>{service.name}</option>)}
-                    </select>
-                  </label>
-                  <label>
-                    {t('services.area')}
-                    <select name="area" defaultValue="">
-                      <option value="">{t('services.chooseArea')}</option>
-                      {areas.map((area) => <option key={area.id} value={area.id}>{area.name}</option>)}
-                    </select>
-                  </label>
-                  <GalaxyButton type="submit">{t('services.startBooking')} <ArrowRight /></GalaxyButton>
-                </form>
-              )}
-              <a className="catalog-hero__browse" href="#browse-services">{t('services.seeWhatsIncluded')} <ArrowRight size={15} /></a>
-            </div>
-
-            <div className="catalog-hero__media">
-              <img src="/images/hero-driver.jpg" alt={t('services.heroAlt')} width="1200" height="800" fetchPriority="high" />
               <div className="catalog-hero__notes">
                 <div><Calendar size={19} /><strong>{t('services.startWithSchedule')}</strong><span>{t('services.startWithScheduleText')}</span></div>
                 <Link to="/about#vetting"><Shield size={19} /><strong>{t('services.vettedProfessionals')}</strong><span>{t('services.seeHowWeCheck')} <ArrowRight size={14} /></span></Link>
               </div>
+            </div>
+
+            <div className="catalog-hero__media">
+              <img src="/images/hero-driver.jpg" alt={t('services.heroAlt')} width="1200" height="800" fetchPriority="high" />
             </div>
           </header>
         </div>

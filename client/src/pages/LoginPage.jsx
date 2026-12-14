@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Briefcase, IdCard, Shield } from '../components/Icons.jsx';
 import './login.css';
 import { api } from '../api.js';
@@ -41,6 +41,7 @@ export default function LoginPage() {
   const returnTo = safeReturnTo(searchParams.get('returnTo'));
   const [notice, setNotice] = useState('');
   const [mode, setMode] = useState('signIn');
+  const [forgotIdType, setForgotIdType] = useState('mobile');
   const [forgotIdentifier, setForgotIdentifier] = useState('');
   const [resetForm, setResetForm] = useState(() => ({
     token: searchParams.get('token') || '',
@@ -79,6 +80,7 @@ export default function LoginPage() {
     setDetails(null);
     setNotice('');
     setMode('signIn');
+    setForgotIdType('mobile');
     setForm(demoFormForRole(next));
     setSearchParams({ role: next });
   };
@@ -96,7 +98,7 @@ export default function LoginPage() {
     tabRefs.current[next.id]?.focus();
   };
 
-  const identifierKey = role === 'customer' ? 'identifier' : 'username';
+  const identifierKey = role === 'customer' || role === 'employee' ? 'identifier' : 'username';
   const fieldError = (field) => details?.[field];
   const fieldProps = (field) => ({
     'data-invalid': fieldError(field) ? 'true' : 'false'
@@ -141,9 +143,12 @@ export default function LoginPage() {
     setError('');
     setNotice('');
     try {
+      const payload = role === 'employee'
+        ? { role: 'employee', identifier: forgotIdentifier, identifierType: forgotIdType }
+        : { identifier: forgotIdentifier };
       const result = await api('/auth/forgot-password', {
         method: 'POST',
-        body: JSON.stringify({ identifier: forgotIdentifier })
+        body: JSON.stringify(payload)
       });
       setNotice(result?.message || t('loginDialog.resetSentNotice'));
     } catch (submitError) {
@@ -185,11 +190,12 @@ export default function LoginPage() {
     setDetails(null);
 
     try {
+      const payload = role === 'admin'
+        ? { role, username: form.username, password: form.password }
+        : { role, identifier: form.username, password: form.password };
       const result = await api('/auth/login', {
         method: 'POST',
-        body: JSON.stringify(role === 'customer'
-          ? { role, identifier: form.username, password: form.password }
-          : { role, username: form.username, password: form.password })
+        body: JSON.stringify(payload)
       });
       finishSignIn(result);
     } catch (submitError) {
@@ -248,7 +254,13 @@ export default function LoginPage() {
                 )}
 
                 <div className="field" {...fieldProps(identifierKey)}>
-                  <label htmlFor="username">{role === 'customer' ? t('login.mobileEmailUsername') : t('login.username')}</label>
+                  <label htmlFor="username">
+                    {role === 'customer'
+                      ? t('login.mobileEmailUsername')
+                      : role === 'employee'
+                        ? t('login.emailOrMobile')
+                        : t('login.username')}
+                  </label>
                   <input
                     id="username"
                     name="username"
@@ -295,6 +307,11 @@ export default function LoginPage() {
                       {t('login.signUp')}
                     </button>
                   )}
+                  {role === 'employee' && (
+                    <Link to="/apply" className="text-link login-card__apply-link">
+                      {t('login.createAccount')}
+                    </Link>
+                  )}
                   <button type="button" className="text-link" onClick={() => switchMode('forgot')} disabled={pending}>
                     {t('login.forgotPassword')}
                   </button>
@@ -322,12 +339,42 @@ export default function LoginPage() {
                       {error}
                     </p>
                   )}
+                  {role === 'employee' && (
+                    <div className="field">
+                      <span id="forgot-id-type-label" className="login-id-type-label">{t('login.recoverWith')}</span>
+                      <div className="login-id-types" role="group" aria-labelledby="forgot-id-type-label">
+                        {[
+                          { id: 'mobile', label: t('login.identifierMobile') },
+                          { id: 'email', label: t('login.identifierEmail') },
+                          { id: 'username', label: t('login.username') }
+                        ].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`login-id-type${forgotIdType === opt.id ? ' is-active' : ''}`}
+                            aria-pressed={forgotIdType === opt.id}
+                            onClick={() => setForgotIdType(opt.id)}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <div className="field">
-                    <label htmlFor="forgot-identifier">{t('login.mobileEmailUsername')}</label>
+                    <label htmlFor="forgot-identifier">
+                      {role === 'employee'
+                        ? (forgotIdType === 'mobile'
+                          ? t('login.identifierMobile')
+                          : forgotIdType === 'email'
+                            ? t('login.identifierEmail')
+                            : t('login.username'))
+                        : t('login.mobileEmailUsername')}
+                    </label>
                     <input
                       id="forgot-identifier"
-                      type="text"
-                      autoComplete="username"
+                      type={role === 'employee' && forgotIdType === 'email' ? 'email' : role === 'employee' && forgotIdType === 'mobile' ? 'tel' : 'text'}
+                      autoComplete={role === 'employee' && forgotIdType === 'email' ? 'email' : role === 'employee' && forgotIdType === 'mobile' ? 'tel' : 'username'}
                       value={forgotIdentifier}
                       onChange={(event) => setForgotIdentifier(event.target.value)}
                       required

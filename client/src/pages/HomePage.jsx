@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatRate } from '../api.js';
 import { useServices } from '../useServices.js';
-import BookingCard from '../components/BookingCard.jsx';
+import HeroBookingBar from '../components/HeroBookingBar.jsx';
+import GalaxyButton from '../components/GalaxyButton.jsx';
 import { t, useLocale } from '../i18n.js';
-import { heroVideoEnv, shouldAutoplayHeroVideo } from '../heroVideo.js';
 import {
   ArrowRight,
   Briefcase,
@@ -36,13 +36,13 @@ const checks = [
   },
   {
     icon: Star,
-    tone: 'rose',
+    tone: 'amber',
     get term() { return t('home.checkSkill'); },
     get detail() { return t('home.checkSkillText'); }
   },
   {
     icon: Refresh,
-    tone: 'teal',
+    tone: 'indigo',
     get term() { return t('home.checkOngoing'); },
     get detail() { return t('home.checkOngoingText'); }
   }
@@ -98,26 +98,126 @@ const testimonials = [
   }
 ];
 
-function TestimonialCard({ name, text, index, duplicate = false }) {
+function TestimonialCard({ name, text, index }) {
   const initials = name.split(' ').map((part) => part[0]).join('');
   return (
-    <li
-      className={`tst-card tst-card--${index % 2 === 0 ? 'mint' : 'white'}`}
-      aria-hidden={duplicate || undefined}
-    >
+    <li className={`tst-card tst-card--${index % 2 === 0 ? 'mint' : 'white'}`}>
+      <span className="tst-card__stars" aria-hidden="true">
+        <Star size={14} /><Star size={14} /><Star size={14} /><Star size={14} /><Star size={14} />
+      </span>
+      <span className="visually-hidden">{t('home.fiveStars')}</span>
+      <p>{text}</p>
       <div className="tst-card__head">
         <span className="tst-card__avatar" aria-hidden="true">{initials}</span>
         <div>
           <strong>{name}</strong>
           <span>{t('home.customer')}</span>
         </div>
-        <span className="tst-card__stars" aria-hidden="true">
-          <Star size={14} /><Star size={14} /><Star size={14} /><Star size={14} /><Star size={14} />
-        </span>
-        <span className="visually-hidden">{t('home.fiveStars')}</span>
       </div>
-      <p>{text}</p>
     </li>
+  );
+}
+
+// One endless row of testimonial cards drifting right to left, in its own
+// white section right below "Why choose us". The list is rendered twice so
+// the loop wraps without a seam; hovering pauses it, and the arrows beside
+// the heading step one card at a time.
+function TestimonialMarquee() {
+  useLocale();
+  const viewportRef = useRef(null);
+  const trackRef = useRef(null);
+  const motion = useRef({ hover: false, step: null });
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    const track = trackRef.current;
+    if (!viewport || !track) return undefined;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const BASE_SPEED = 30; // px per second, content moves right to left
+    const STEP_SPEED = 260; // px per second while an arrow step runs
+    let raf = 0;
+    let last = performance.now();
+
+    const tick = (now) => {
+      const dt = Math.min((now - last) / 1000, 0.1);
+      last = now;
+      const sets = track.children;
+      const setWidth = sets.length === 2 ? sets[1].offsetLeft - sets[0].offsetLeft : 0;
+      if (setWidth > 0) {
+        const state = motion.current;
+        let move = 0;
+        if (state.step) {
+          const amount = Math.min(state.step.remaining, STEP_SPEED * dt);
+          move = state.step.dir * amount;
+          state.step.remaining -= amount;
+          if (state.step.remaining <= 0.5) state.step = null;
+        } else if (!reduced.matches && !state.hover && !document.hidden) {
+          move = BASE_SPEED * dt;
+        }
+        viewport.scrollLeft += move;
+        if (viewport.scrollLeft >= setWidth) viewport.scrollLeft -= setWidth;
+        if (viewport.scrollLeft < 0) viewport.scrollLeft += setWidth;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+
+    const pause = () => { motion.current.hover = true; };
+    const resume = () => { motion.current.hover = false; };
+    viewport.addEventListener('pointerenter', pause);
+    viewport.addEventListener('pointerleave', resume);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      viewport.removeEventListener('pointerenter', pause);
+      viewport.removeEventListener('pointerleave', resume);
+    };
+  }, []);
+
+  const stepBy = (dir) => {
+    const track = trackRef.current;
+    if (!track || track.children.length !== 2) return;
+    const set = track.children[0];
+    if (set.children.length < 2) return;
+    motion.current.step = {
+      dir,
+      remaining: set.children[1].offsetLeft - set.children[0].offsetLeft
+    };
+  };
+
+  return (
+    <section className="band" id="testimonials" aria-labelledby="testimonials-heading">
+      <div className="shell">
+        <header className="section-head section-head--split tst-head">
+          <div>
+            <p className="eyebrow">{t('home.testimonialsEyebrow')}</p>
+            <h2 id="testimonials-heading">{t('home.whatTheySay')}</h2>
+          </div>
+          <div className="tst-controls">
+            <button type="button" className="tst-arrow tst-arrow--prev" onClick={() => stepBy(-1)} aria-label={t('home.testimonialsPrev')}>
+              <Chevron size={15} />
+            </button>
+            <button type="button" className="tst-arrow tst-arrow--next" onClick={() => stepBy(1)} aria-label={t('home.testimonialsNext')}>
+              <Chevron size={15} />
+            </button>
+          </div>
+        </header>
+        <div className="tst-viewport" ref={viewportRef}>
+          <div className="tst-track" ref={trackRef}>
+            <ul className="tst-set">
+              {testimonials.map((item, index) => (
+                <TestimonialCard key={item.name} name={item.name} text={item.text} index={index} />
+              ))}
+            </ul>
+            <ul className="tst-set" aria-hidden="true">
+              {testimonials.map((item, index) => (
+                <TestimonialCard key={`echo-${item.name}`} name={item.name} text={item.text} index={index} />
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -139,15 +239,9 @@ export default function HomePage() {
   useLocale();
   const { services, state } = useServices();
   const bookableServices = services.filter((service) => service.bookable !== false);
-  const heroVideo = useRef(null);
-  const [videoPlaying, setVideoPlaying] = useState(false);
-  // Poster-first: the video is not requested unless the
-  // connection and viewport allow it (see heroVideo.js). Pressing play
-  // is an explicit opt-in that overrides the constraint.
-  const [videoWanted, setVideoWanted] = useState(false);
-  useEffect(() => {
-    if (shouldAutoplayHeroVideo(heroVideoEnv())) setVideoWanted(true);
-  }, []);
+  // The hero video autoplays everywhere; the poster image behind it
+  // shows until the first frame loads or if the video fails to load.
+  const [videoFailed, setVideoFailed] = useState(false);
   const hourly = bookableServices.filter((service) => service.rateUnit === 'hour');
   const lowest = hourly.length ? Math.min(...hourly.map((service) => service.rateAmount)) : null;
 
@@ -163,9 +257,8 @@ export default function HomePage() {
           fetchPriority="high"
           aria-hidden="true"
         />
-        {videoWanted && (
+        {!videoFailed && (
           <video
-            ref={heroVideo}
             className="hero__video"
             src="/images/home-driver-hero.mp4"
             autoPlay
@@ -174,9 +267,7 @@ export default function HomePage() {
             playsInline
             preload="auto"
             aria-hidden="true"
-            onPlaying={() => setVideoPlaying(true)}
-            onPause={() => setVideoPlaying(false)}
-            onError={() => setVideoWanted(false)}
+            onError={() => setVideoFailed(true)}
           />
         )}
         <div className="shell">
@@ -185,7 +276,7 @@ export default function HomePage() {
               {t('home.heroTitle')}{' '}
               <span>{t('home.heroTitleAccent')}</span>
             </h1>
-            <BookingCard service={bookableServices[0]} />
+            <HeroBookingBar services={services} state={state} />
             <ul className="hero__checks">
               <li><span className="hero__check-icon"><Check size={12} /></span>{t('home.beforeVisit')}</li>
               <li><span className="hero__check-icon"><Check size={12} /></span>{t('home.heroVerified')}</li>
@@ -199,18 +290,6 @@ export default function HomePage() {
           <path d="M0 52 C240 84 520 96 760 78 C1000 60 1240 28 1440 44" fill="none" stroke="#d9a441" strokeWidth="2.5" />
           <path d="M0 64 C260 96 540 106 780 88 C1020 70 1260 42 1440 56" fill="none" stroke="rgb(217 164 65 / 45%)" strokeWidth="1.5" />
         </svg>
-        <button
-          className="hero__playback"
-          type="button"
-          onClick={() => {
-            const video = heroVideo.current;
-            if (!videoWanted) setVideoWanted(true);
-            else if (video.paused) video.play().catch(() => {});
-            else video.pause();
-          }}
-        >
-          {videoPlaying ? t('home.pauseVideo') : t('home.playVideo')}
-        </button>
       </section>
 
       <section className="band" id="why">
@@ -274,9 +353,14 @@ export default function HomePage() {
 
       <section className="facts" id="highlights" aria-labelledby="highlights-heading">
         <div className="shell facts__layout">
-          <header className="section-head facts__head">
-            <p className="eyebrow">{t('home.atAGlance')}</p>
-            <h2 id="highlights-heading">{t('home.bookWithConfidence')}</h2>
+          <header className="section-head section-head--split facts__head">
+            <div>
+              <p className="eyebrow">{t('home.atAGlance')}</p>
+              <h2 id="highlights-heading">{t('home.bookWithConfidence')}</h2>
+            </div>
+            <GalaxyButton to="/about" className="btn--small">
+              {t('home.aboutCta')}
+            </GalaxyButton>
           </header>
           <div className="facts__left">
           <ul className="facts__grid">
@@ -302,28 +386,12 @@ export default function HomePage() {
             </li>
           </ul>
           </div>
-          <div className="facts__testimonials" aria-label={t('home.whatTheySay')}>
-            <div className="tst-viewport">
-              <ul className="tst-track">
-                {testimonials.map((item, index) => (
-                  <TestimonialCard key={item.name} name={item.name} text={item.text} index={index} />
-                ))}
-                {testimonials.map((item, index) => (
-                  <TestimonialCard
-                    key={`${item.name}-copy`}
-                    name={item.name}
-                    text={item.text}
-                    index={index}
-                    duplicate
-                  />
-                ))}
-              </ul>
-            </div>
-          </div>
         </div>
       </section>
 
-      <section className="band" id="vetting" aria-labelledby="vetting-heading">
+      <TestimonialMarquee />
+
+      <section className="band band--sky" id="vetting" aria-labelledby="vetting-heading">
         <div className="shell home-vetting">
           <h2 id="vetting-heading" className="visually-hidden">{t('home.safetyChecks')}</h2>
           <ul className="check-grid">
@@ -336,7 +404,7 @@ export default function HomePage() {
             ))}
           </ul>
           <section className="faq__list" id="faq" aria-labelledby="faq-heading">
-            <h2 id="faq-heading" className="eyebrow faq__heading">{t('home.faq')}</h2>
+            <h2 id="faq-heading" className="faq__heading">{t('home.faq')}</h2>
             {faqs.map((item) => (
               <details className="faq__item" key={item.q} name="home-faq">
                 <summary>
@@ -350,7 +418,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section className="band band--sky">
+      <section className="band">
         <div className="shell promos">
           <article className="promo">
             <img className="promo__image" src="/images/about-office.jpg" alt="" loading="lazy" />

@@ -304,7 +304,7 @@ describe('Employee service eligibility (spec 0012)', () => {
   });
 
   it('AC-1: creating an employee rejects missing, empty, duplicate, multiple, and unknown services', async () => {
-    const profile = { displayName: 'Valid Person', password: 'secret123' };
+    const profile = { displayName: 'Valid Person', password: 'secret123', loginMobile: '9000012345' };
     const rejected = [
       ['missing field', {}],
       ['empty list', { serviceIds: [] }],

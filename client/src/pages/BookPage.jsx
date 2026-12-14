@@ -6,10 +6,11 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import { useAreas } from '../useAreas.js';
 import { useServices } from '../useServices.js';
 import { isTripDate, normalizeRiderPhone, structuredTripFields, tripPickupWindow } from '../../../shared/driver-trip.mjs';
-import { formatDistanceRate } from '../driverBooking.js';
+import { resolvePickupArea, validatePickupAreaText } from '../../../shared/pickup-area.mjs';
 import DriverTripFields from '../components/booking/DriverTripFields.jsx';
 import TripCategoryFields from '../components/booking/TripCategoryFields.jsx';
-import { changedTerms, reviewTerms, selectedCategory, syncDriverDraft, syncLegacyTripCategory, tripPayload } from '../components/booking/driverDraft.js';
+import { changedTerms, favoriteIdsOf, reviewTerms, selectedCategory, syncDriverDraft, syncLegacyTripCategory, tripPayload } from '../components/booking/driverDraft.js';
+import FavouriteDriverDialog from '../components/booking/FavouriteDriverDialog.jsx';
 import LoginDialog from '../components/LoginDialog.jsx';
 import ServiceFields from '../components/ServiceFields.jsx';
 import VehicleFields from '../components/booking/VehicleFields.jsx';
@@ -28,11 +29,16 @@ import {
 } from '../components/booking/riderDraft.js';
 import RiderFields from '../components/booking/RiderFields.jsx';
 import { useTripContacts } from '../components/booking/useTripContacts.js';
-import { ArrowRight, Cash, PaymentCard, Phone } from '../components/Icons.jsx';
+import { ArrowRight, Cash, Clock, PaymentCard, Phone, Pin, Star } from '../components/Icons.jsx';
+import './booking-review.css';
 
 const EMPTY_ANSWERS = {};
 const RIDER_CONTACT_PREFIX = 'driverBooking.trip.riderContact.';
 const RIDER_CITY_KEY = `${RIDER_CONTACT_PREFIX}city`;
+const PIN_LOCATION_FAILURES = new Set([
+  'pickup_postal_proof_invalid', 'pickup_postal_code_unsupported', 'pickup_postal_code_required',
+  'pickup_staff_review_required', 'pickup_pin_coverage_not_ready'
+]);
 
 function restoreAnswers(draft) {
   if (draft.slug !== 'driver-assist') return draft.answers;
@@ -71,9 +77,6 @@ function ServiceSummary({ service, quote, distanceRate }) {
               <dt>{service.driverBookingMode === 'structured' && !service.checkout ? t('review.hourlySubtotal') : t('review.bookingTotal')}</dt>
               <dd>{formatRate(quote.priceAmount)}</dd>
             </div>
-          )}
-          {distanceRate != null && service.driverBookingMode === 'structured' && !service.checkout && (
-            <div><dt>{t('review.distanceRate')}</dt><dd>{formatDistanceRate(distanceRate)}</dd></div>
           )}
         </dl>
         {distanceRate != null && service.driverBookingMode === 'structured' && !service.checkout && (
@@ -127,6 +130,7 @@ function rebookDraftFor(snapshot, ownerId, options) {
   return restoreDraftFor({
     slug: snapshot.serviceSlug,
     areaId: snapshot.areaId ?? '',
+    pickupAreaText: snapshot.pickupAreaText ?? '',
     answers: snapshot.answers ?? {},
     quantity: snapshot.quantity ?? undefined,
     reached: 0,
@@ -137,10 +141,11 @@ function rebookDraftFor(snapshot, ownerId, options) {
     ...(Object.keys(selections).length > 0 && { vehicle: { selections, pending: {} } }),
     ...(booking && {
       driver: {
-        choices: booking.choices ?? {},
+        // Rebooking starts with On demand (spec 0016) so the customer
+        // makes a fresh favourite choice.
+        choices: { ...booking.choices, driverPreference: 'on_demand' },
         trip: driverTrip,
-        pin: booking.pickupPin ?? undefined,
-        ...(booking.favoriteEmployeeId ? { favoriteEmployeeId: booking.favoriteEmployeeId } : {})
+        pin: booking.pickupPin ?? undefined
       }
     })
   }, ownerId, options);
@@ -173,6 +178,15 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
     return readRebookDraft(customerId, options) ?? readDraftFor(customerId, options);
   });
   const [areaId, setAreaId] = useState(draft.areaId || '');
+  // Typed pickup (spec 0017): older drafts and presets carry only an
+  // area ID, so prefill the text from the catalog when it still exists.
+  const [pickupAreaText, setPickupAreaText] = useState(() => {
+    if (typeof draft.pickupAreaText === 'string' && draft.pickupAreaText) return draft.pickupAreaText;
+    if (draft.areaId) {
+      return areas.find(({ id }) => String(id) === String(draft.areaId))?.name ?? '';
+    }
+    return '';
+  });
   const [rider, setRider] = useState(() => {
     const draftService = services.find((entry) => entry.slug === draft.slug) || services[0];
     return draft.rider ? resolveRider(draft.rider, draftService) : null;
@@ -202,20 +216,27 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
   const [accountRefreshFailed, setAccountRefreshFailed] = useState(false);
   const [serviceUpdates, setServiceUpdates] = useState({});
   const contactsState = useTripContacts({ token, customerId });
-  // Favourite drivers for the trip-form picker (AUD-045); empty for guests
-  // and until the signed-in customer's list loads.
-  const [favourites, setFavourites] = useState([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickupCoverage, setPickupCoverage] = useState(null);
+  const pickerButton = useRef(null);
+  const [favouritesAttempt, setFavouritesAttempt] = useState(0);
+  const [favouritesResult, setFavouritesResult] = useState(null);
+  const favouritesKey = customerId == null ? null : `${customerId}:${favouritesAttempt}`;
+  const currentFavourites = favouritesResult?.key === favouritesKey ? favouritesResult : null;
+  const favourites = currentFavourites?.drivers ?? [];
+  const favouritesStatus = currentFavourites?.status ?? 'loading';
   useEffect(() => {
-    if (customerId == null) {
-      setFavourites([]);
-      return undefined;
-    }
+    if (favouritesKey == null) return undefined;
     let active = true;
-    api('/customer/favourites', { token })
-      .then((data) => { if (active) setFavourites(data.favourites || []); })
-      .catch(() => { if (active) setFavourites([]); });
+    api('/customer/booking-favourites', { token })
+      .then((data) => {
+        if (active) {
+          setFavouritesResult({ key: favouritesKey, status: 'ready', drivers: data.favourites });
+        }
+      })
+      .catch(() => { if (active) setFavouritesResult({ key: favouritesKey, status: 'error' }); });
     return () => { active = false; };
-  }, [customerId, token]);
+  }, [favouritesKey, token]);
 
   const named = services.find((entry) => entry.slug === params.get('service'));
   const baseService = named || services.find((entry) => entry.slug === draft.slug) || services[0];
@@ -254,6 +275,16 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
     () => (rawDriver ? withRider(rawDriver, riderValue) : rawDriver),
     [rawDriver, riderValue]
   );
+  // Exact-match resolution of the typed pickup against the loaded
+  // catalog; null while the text is invalid or the catalog is not in.
+  const typedPickup = useMemo(() => {
+    const checked = validatePickupAreaText(pickupAreaText);
+    return checked.ok ? resolvePickupArea(areas, checked.text) : null;
+  }, [areas, pickupAreaText]);
+  const pinMode = Boolean(driver && service.pickupPinCodeCoverageEnabled);
+  const coveragePending = Boolean(driver && (pinMode
+    ? pickupCoverage?.status === 'pending'
+    : service.pickupCoverageReviewEnabled && typedPickup?.status === 'pending'));
   const legacyDriver = useMemo(() => syncLegacyTripCategory(savedDriver, service.driverTripArea),
     [savedDriver, service.driverTripArea]);
   const tripCategoryDraft = driver ?? legacyDriver;
@@ -285,10 +316,10 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
   const blocker = useMemo(() => {
     if (unavailable) return null;
     return firstBlockingStep(steps, {
-      service, areas, areaId, answers, quantity, vehicle,
+      service, areas, areaId, pickupAreaText, pickupPinMode: pinMode, answers, quantity, vehicle,
       driver, tripCategoryDraft, rider: riderValue, accountPhone, selfPhone
     });
-  }, [unavailable, steps, service, areas, areaId, answers, quantity, vehicle, driver, tripCategoryDraft, riderValue, accountPhone, selfPhone]);
+  }, [unavailable, steps, service, areas, areaId, pickupAreaText, pinMode, answers, quantity, vehicle, driver, tripCategoryDraft, riderValue, accountPhone, selfPhone]);
 
   const accessibleIndex = unavailable
     ? earnedIndex
@@ -305,6 +336,10 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
   const step = steps[current];
 
   const inFlight = useRef(false);
+  const coverageReviewRef = useRef(false);
+  useEffect(() => {
+    coverageReviewRef.current = Boolean(driver?.coverageReviewRequested);
+  }, [driver?.coverageReviewRequested]);
   const formRef = useRef(null);
   const headingRef = useRef(null);
   const shownStep = useRef(step.asksTrip ? null : step.id);
@@ -335,7 +370,12 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
 
   const booking = () => ({
     serviceId: service.id,
-    areaId: areaId ? Number(areaId) : undefined,
+    ...(!pinMode && { areaId: areaId ? Number(areaId) : undefined }),
+    ...(driver && !pinMode && { pickupAreaText }),
+    ...(pinMode && {
+      pickupPostalProof: driver.postalProof ?? null,
+      requestPickupCoverageReview: Boolean(coverageReviewRef.current || driver.coverageReviewRequested)
+    }),
     quantity: checkout && quantity !== '' ? Number(quantity) : quantity,
     answers: Object.fromEntries(
       Object.entries(answers).filter(([key]) => key !== 'contact_phone' && (!driver || !structuredTripFields.has(key)))
@@ -356,6 +396,10 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
     return JSON.stringify({
       slug: service.slug,
       areaId: snap.areaId ?? null,
+      pickupAreaText: driverObj ? pickupAreaText : undefined,
+      pickupPostalCode: driverObj?.postalCode ?? null,
+      pickupPostalProof: driverObj?.postalProof ?? null,
+      coverageReviewRequested: Boolean(driverObj?.coverageReviewRequested),
       quantity: snap.quantity ?? null,
       answers: snap.answers,
       rider: driverObj ? null : snap.rider,
@@ -375,7 +419,9 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
       vehicleRev: serviceObj.driverVehicleOptions?.revision ?? null,
       driverRev: serviceObj.driverBookingSettings?.revision ?? null,
       pricingVersion: serviceObj.checkout?.pricingVersion ?? null,
-      checkoutTerms: serviceObj.checkout?.terms ?? null
+      checkoutTerms: serviceObj.checkout?.terms ?? null,
+      pickupPinCodeCoverageEnabled: serviceObj.pickupPinCodeCoverageEnabled ?? false,
+      pickupCoverageReviewEnabled: serviceObj.pickupCoverageReviewEnabled ?? false
     });
   }
 
@@ -409,6 +455,7 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
       appliedPresetsRef.current.area = urlArea;
       if (areaId !== urlArea) {
         setAreaId(urlArea);
+        setPickupAreaText(areas.find((area) => String(area.id) === String(urlArea))?.name ?? '');
         changed = true;
       }
     }
@@ -446,6 +493,7 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
         reachedStep: earnedStepId,
         reached: legacyReachedFor(earnedStepId, steps),
         areaId,
+        pickupAreaText,
         answers,
         selfPhone,
         quantity,
@@ -474,7 +522,7 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
       }
     }
   }, [
-    service.slug, earnedStepId, steps, areaId, answers, selfPhone, quantity,
+    service.slug, earnedStepId, steps, areaId, pickupAreaText, answers, selfPhone, quantity,
     customerId, tripCategoryDraft, riderValue, savedDriver, vehicle, unavailable,
     settingsReady, paymentMethod, urlArea, urlDate, validUrlArea, validUrlDate
   ]);
@@ -518,6 +566,7 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
     if (shownStep.current === step.id) return;
     shownStep.current = step.id;
     setAskLogin(false);
+    setPickerOpen(false);
     if (focusProblem()) return;
     headingRef.current?.focus({ preventScroll: true });
     window.scrollTo?.({ top: 0 });
@@ -553,10 +602,13 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
     if (!window.confirm(t('booking.startOverConfirm'))) return;
     clearDraft();
     setAreaId('');
+    setPickupAreaText('');
     setRider(null);
     setEntries({ [service.slug]: { answers: EMPTY_ANSWERS, selfPhone: '' } });
     updateProgressFor(service.slug, 'service');
     setVerifiedReview(null);
+    setPickupCoverage(null);
+    coverageReviewRef.current = false;
     setReviewCheckState({ key: null, status: 'idle', message: '', code: null });
     setErrors({});
     setProblem(null);
@@ -607,6 +659,13 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
     });
   };
 
+  function changePickupArea(value) {
+    setPickupAreaText(value);
+    setAreaId('');
+    clearError('pickupAreaText');
+    clearError('areaId');
+  }
+
   function advance() {
     const next = current + 1;
     setErrors({});
@@ -632,19 +691,26 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
   }
 
   useEffect(() => {
-    if (!recoveredFailure?.details) return;
+    if (!recoveredFailure) return;
+    const returnToLocation = PIN_LOCATION_FAILURES.has(recoveredFailure.code);
+    if (!returnToLocation && !recoveredFailure.details) return;
+    if (recoveredFailure.pickupCoverage) setPickupCoverage(recoveredFailure.pickupCoverage);
     showProblem(
-      { message: recoveredFailure.message, code: recoveredFailure.code, details: recoveredFailure.details },
+      {
+        message: recoveredFailure.message, code: recoveredFailure.code, details: recoveredFailure.details,
+        ...(returnToLocation && { step: 'where' })
+      },
       { replace: true }
     );
-    if (recoveredFailure.details.selfPhone) refreshVerifiedAccount();
+    if (recoveredFailure.details?.selfPhone) refreshVerifiedAccount();
   }, []);
 
   // Shows the server's complaints, on whichever page holds the first of them.
   function showProblem(failure, navigation) {
     const details = failure.details || {};
     const found = steps.findIndex((entry) => Object.keys(details).some((key) => ownsError(entry, key)));
-    const target = found < 0 ? current : found;
+    const stepped = failure.step ? steps.findIndex((entry) => entry.id === failure.step) : -1;
+    const target = stepped >= 0 ? stepped : found < 0 ? current : found;
     setErrors(details);
     setProblem({ step: steps[target].id, message: failure.message, code: failure.code });
     if (target !== current) go(target, navigation);
@@ -668,6 +734,46 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
       pending: data.pending.filter((key) => key !== group)
     }));
     clearError(`driverBooking.${group}`);
+    if (group === 'tripType' && value === 'round_trip') clearError('driverBooking.trip.destination');
+  }
+
+  function reloadFavourites() {
+    setFavouritesAttempt((current) => current + 1);
+  }
+
+  function openFavouritePicker() {
+    if (customerId == null) {
+      loginPurposeRef.current = 'favourites';
+      setAskLogin(true);
+      return;
+    }
+    reloadFavourites();
+    setPickerOpen(true);
+  }
+
+  function closeFavouritePicker() {
+    setPickerOpen(false);
+    window.requestAnimationFrame(() => pickerButton.current?.focus());
+  }
+
+  function confirmFavouriteDrivers(ids) {
+    changeDriver((data) => ({
+      ...data,
+      choices: { ...data.choices, driverPreference: ids.length ? 'favorite' : 'on_demand' },
+      favoriteEmployeeIds: ids,
+      pending: data.pending.filter((key) => key !== 'driverPreference')
+    }));
+    clearError('driverBooking.favoriteEmployeeIds');
+    clearError('driverBooking.favoriteEmployeeId');
+    clearError('driverBooking.driverPreference');
+    closeFavouritePicker();
+  }
+
+  function requestStaffReview() {
+    coverageReviewRef.current = true;
+    changeDriver((data) => ({ ...data, coverageReviewRequested: true }));
+    setProblem(null);
+    runBooking();
   }
 
   function confirmTripChoice(key) {
@@ -710,6 +816,13 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
   }
 
   function routeFieldErrors(failure, { reviewing, enteringReview, isEntryCheck, startedKey }) {
+    if (failure.code === 'pickup_coverage_review_unavailable') {
+      showProblem({
+        message: t('booking.checkHighlightedFields'),
+        details: { pickupAreaText: failure.message }
+      });
+      return;
+    }
     const entriesList = Object.entries(failure.details || {});
     if (failure.status === 400 && entriesList.length > 0) {
       const ownerIndices = entriesList.map(([key]) => steps.findIndex((page) => ownsError(page, key)));
@@ -858,6 +971,7 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
               }
             }));
           }
+          if (checked.pickupCoverage) setPickupCoverage(checked.pickupCoverage);
           const checkedTerms = nextDriver && reviewTerms(checked.quote, selectedCategory(nextDriver), checked.ratePerKmPaise, checked.checkout?.terms);
           if (reviewing && changedTerms(terms, checkedTerms)) {
             // The hourly setup can change without a booking settings revision.
@@ -901,14 +1015,33 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
             return;
           }
 
+          const submitPinMode = Boolean(nextDriver && latestService.pickupPinCodeCoverageEnabled);
+          if (reviewing && submitPinMode && checked.pickupCoverage && pickupCoverage &&
+            (checked.pickupCoverage.postalCode !== pickupCoverage.postalCode ||
+              checked.pickupCoverage.status !== pickupCoverage.status ||
+              checked.pickupCoverage.areaId !== pickupCoverage.areaId)) {
+            setVerifiedReview(null);
+            showProblem({ message: t('booking.pickupCoverageChanged'), code: 'pickup_coverage_changed' });
+            return;
+          }
           const ownerId = actionOwner;
           const reviewed = {
             ...currentRequest,
             quote: checked.quote,
+            ...(submitPinMode && checked.pickupCoverage && {
+              reviewedPickupCoverage: {
+                postalCode: checked.pickupCoverage.postalCode,
+                status: checked.pickupCoverage.status,
+                areaId: checked.pickupCoverage.areaId
+              }
+            }),
+            ...(!submitPinMode && checked.pickupArea && {
+              reviewedPickupArea: { status: checked.pickupArea.status, areaId: checked.pickupArea.areaId }
+            }),
             ...(nextDriver && !nextCheckout && { ratePerKmPaise: checked.ratePerKmPaise })
           };
           let result;
-          if (nextCheckout) {
+          if (nextCheckout || submitPinMode) {
             const pending = savePendingBooking(reviewed, ownerId);
             try {
               result = await submitSavedBooking(pending, tokenForSend);
@@ -991,6 +1124,21 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
             }
             continue;
           }
+          if (failure.code === 'pickup_coverage_changed') {
+            if (!failure.pickupCoverage && !await refreshService()) return;
+            setPickupCoverage(failure.pickupCoverage ?? null);
+            setVerifiedReview(null);
+            showProblem({ message: failure.message, code: failure.code });
+            return;
+          }
+          if (PIN_LOCATION_FAILURES.has(failure.code)) {
+            if (failure.pickupCoverage) setPickupCoverage(failure.pickupCoverage);
+            showProblem(
+              { message: failure.message, code: failure.code, step: 'where' },
+              step.id !== 'where' ? { replace: true } : undefined
+            );
+            return;
+          }
           if (failure.details?.paymentMethod) {
             await refreshService();
             if (stillActive()) showProblem(failure);
@@ -1064,6 +1212,10 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
     }
     if (blocker?.details['driverBooking.tripArea']) {
       showProblem(blocker, step.id !== 'plan' ? { replace: true } : undefined);
+      return;
+    }
+    if (driver && step.id === 'plan') {
+      advance();
       return;
     }
     const whereIndex = steps.findIndex((page) => page.id === 'where');
@@ -1161,42 +1313,92 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
     runReviewEntryCheck();
   }, [step.id, unavailable, blocker, reviewReady, reviewCheckKey, reviewCheckState.key, reviewCheckState.status]);
 
-  const areaName = areas.find((area) => String(area.id) === String(areaId))?.name;
+  const areaName = pinMode
+    ? (pickupCoverage?.label || (driver?.postalProof ? driver.postalCode : undefined) || undefined)
+    : driver
+      ? (typedPickup?.label || pickupAreaText.trim() || undefined)
+      : areas.find((area) => String(area.id) === String(areaId))?.name;
   const choosing = step.id === 'service';
   const showUnavailable = unavailable && !choosing;
 
   const pickupArea = step.asksArea && (
-    <div className="field" data-invalid={errors.areaId ? 'true' : 'false'}>
-      <label htmlFor="answer-area">{driver ? t('booking.pickupArea') : t('booking.yourArea')}</label>
-      <select
-        id="answer-area"
-        required
-        aria-invalid={errors.areaId ? 'true' : 'false'}
-        aria-describedby={errors.areaId ? 'answer-area-error' : undefined}
-        value={areaId}
-        onChange={(event) => {
-          setAreaId(event.target.value);
-          clearError('areaId');
-        }}
-      >
-        <option value="">{t('booking.chooseAreaEllipsis')}</option>
-        {areas.map((area) => (
-          <option key={area.id} value={area.id}>
-            {area.name}
-          </option>
-        ))}
-      </select>
-      {errors.areaId && (
-        <p className="field__error" id="answer-area-error">
-          {errors.areaId}
-        </p>
-      )}
-    </div>
+    driver ? (
+      <div className="field" data-invalid={errors.pickupAreaText ? 'true' : 'false'}>
+        <label htmlFor="answer-area"><span className="field__label-icon"><Pin size={15} /></span>{t('booking.pickupArea')}</label>
+        <div className="field__control-wrap">
+          <span className="field__control-icon"><Pin size={16} /></span>
+          <input
+            id="answer-area"
+            type="text"
+            className="has-control-icon"
+            required
+            maxLength={120}
+            aria-invalid={errors.pickupAreaText ? 'true' : 'false'}
+            aria-describedby={[
+              errors.pickupAreaText && 'answer-area-error',
+              coveragePending && 'answer-area-coverage'
+            ].filter(Boolean).join(' ') || undefined}
+            value={pickupAreaText}
+            onChange={(event) => changePickupArea(event.target.value)}
+          />
+        </div>
+        {coveragePending && (
+          <p className="hint" id="answer-area-coverage">
+            {t('booking.pickupCoveragePendingNote')}
+          </p>
+        )}
+        {errors.pickupAreaText && (
+          <p className="field__error" id="answer-area-error">
+            {errors.pickupAreaText}
+          </p>
+        )}
+      </div>
+    ) : (
+      <div className="field" data-invalid={errors.areaId ? 'true' : 'false'}>
+        <label htmlFor="answer-area"><span className="field__label-icon"><Pin size={15} /></span>{t('booking.yourArea')}</label>
+        <div className="field__control-wrap">
+          <span className="field__control-icon"><Pin size={16} /></span>
+          <select
+            id="answer-area"
+            className="has-control-icon"
+            required
+            aria-invalid={errors.areaId ? 'true' : 'false'}
+            aria-describedby={errors.areaId ? 'answer-area-error' : undefined}
+            value={areaId}
+            onChange={(event) => {
+              setAreaId(event.target.value);
+              clearError('areaId');
+            }}
+          >
+            <option value="">{t('booking.chooseAreaEllipsis')}</option>
+            {areas.map((area) => (
+              <option key={area.id} value={area.id}>
+                {area.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        {errors.areaId && (
+          <p className="field__error" id="answer-area-error">
+            {errors.areaId}
+          </p>
+        )}
+      </div>
+    )
   );
 
   const reviewHolding = step.id === 'review' && !showUnavailable && !reviewReady;
   const reviewChecking = reviewHolding && reviewCheckState.status !== 'error' && reviewCheckState.status !== 'auth-required';
+  const reviewing = step.id === 'review';
+  const hideReviewHeading = reviewing && !checkout;
   const hideServiceNext = choosing && driverAssist;
+  const allowFavourite = driver?.settings.driverPreference.choices.some(({ id }) => id === 'favorite');
+  const selectedFavouriteIds = driver?.choices.driverPreference === 'favorite' ? favoriteIdsOf(driver) : [];
+  const selectedFavouriteNames = favourites.filter(({ employeeId }) => selectedFavouriteIds.includes(employeeId));
+  const favouriteError = errors['driverBooking.favoriteEmployeeIds'] || errors['driverBooking.favoriteEmployeeId']
+    || errors['driverBooking.driverPreference']
+    || (driver?.pending.includes('driverPreference') && t('booking.optionChanged'))
+    || (favouritesStatus === 'ready' && selectedFavouriteNames.length < selectedFavouriteIds.length && t('booking.favouriteSelectionChanged'));
 
   return (
     <>
@@ -1211,15 +1413,16 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
         }}
       />
 
-      <div className={`book__grid${choosing ? ' book__grid--wide' : ''}`}>
+      <div className={`book__grid${choosing || reviewing ? ' book__grid--wide' : ''}${reviewing ? ' book__grid--review' : ''}`}>
         <form className="book__panel" onSubmit={handleSubmit} ref={formRef} aria-busy={sending || reviewChecking} noValidate>
-          <p className="book__count">
+          {!reviewing && <p className="book__count">
             Step {current + 1} of {steps.length}
             {!choosing && ` · ${service.name}`}
-          </p>
-          <h2 className="book__heading" ref={headingRef} tabIndex={-1}>
-            {step.heading}
+          </p>}
+          <h2 className={hideReviewHeading ? 'visually-hidden' : 'book__heading'} ref={headingRef} tabIndex={-1}>
+            {hideReviewHeading ? step.title : step.heading}
           </h2>
+          {!hideReviewHeading && step.subheading && <p className="book__subheading">{step.subheading}</p>}
 
           {showUnavailable && (
             <p className="alert" role="alert">{t('booking.temporarilyUnavailable')}</p>
@@ -1243,35 +1446,68 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
               {step.asksTrip && driver && (
                 <DriverTripFields
                   driver={driver}
+                  pickupPinMode={pinMode}
                   serviceId={service.id}
                   areaId={areaId ? Number(areaId) : undefined}
                   pickupArea={pickupArea}
                   errors={errors}
-                  favourites={favourites}
-                  onFavourite={(value) => {
-                    changeDriver((data) => ({
-                      ...data,
-                      favoriteEmployeeId: value ?? undefined,
-                      pending: data.pending.filter((key) => key !== 'driverPreference')
-                    }));
-                    clearError('driverBooking.favoriteEmployeeId');
-                    clearError('driverBooking.driverPreference');
-                  }}
+                  preference={(allowFavourite || favouriteError || selectedFavouriteIds.length > 0) && (
+                    <div className="field" data-invalid={Boolean(favouriteError)}>
+                      <div className="favourite-dialog__actions favourite-dialog__actions--field">
+                        {allowFavourite && (
+                          <button ref={pickerButton} type="button" className="btn btn--ghost"
+                            aria-haspopup="dialog" aria-describedby={favouriteError ? 'booking-favourite-error' : undefined}
+                            onClick={openFavouritePicker}><Star size={15} /> {t('booking.bookFavouriteDriver')}</button>
+                        )}
+                        {(selectedFavouriteIds.length > 0 || favouriteError) && (
+                          <button type="button" className="text-link" onClick={() => confirmFavouriteDrivers([])}>
+                            {t('booking.useOnDemand')}
+                          </button>
+                        )}
+                      </div>
+                      {selectedFavouriteNames.length > 0 && (
+                        <p className="hint">{selectedFavouriteNames.map(({ displayName }) => displayName).join(', ')}</p>
+                      )}
+                      {favouriteError && <p id="booking-favourite-error" className="field__error" role="alert">{favouriteError}</p>}
+                    </div>
+                  )}
                   onChoice={changeTripChoice}
                   onTrip={(key, value, path) => {
+                    if (key === 'pickupAddress') {
+                      coverageReviewRef.current = false;
+                      setPickupCoverage(null);
+                    }
                     changeDriver((data) => ({
                       ...data, trip: { ...data.trip, [key]: value },
-                      ...(key === 'pickupAddress' && { pin: undefined })
+                      ...(key === 'pickupAddress' && {
+                        pin: undefined, postalCode: undefined, postalProof: undefined, coverageReviewRequested: undefined
+                      }),
+                      ...(key === 'destination' && { destinationPin: undefined })
                     }));
                     clearError(`driverBooking.trip.${path}`);
                   }}
-                  onPickup={(pickupAddress, pin) => {
+                  onPickup={(pickupAddress, pin, detectedAreaNames = [], postalInfo) => {
+                    coverageReviewRef.current = false;
+                    setPickupCoverage(null);
                     changeDriver((data) => ({
                       ...data, pin, trip: { ...data.trip, pickupAddress },
+                      postalCode: pin ? postalInfo?.postalCode ?? null : undefined,
+                      postalProof: pin ? postalInfo?.postalProof ?? null : undefined,
+                      coverageReviewRequested: undefined,
                       pending: pin ? data.pending.filter((key) => key !== 'pickupPin') : data.pending
                     }));
-                    if (pin) clearError('driverBooking.trip.pickupAddress');
+                    clearError('driverBooking.trip.pickupAddress');
                     clearError('driverBooking.pickupPin');
+                    const detectedAreas = detectedAreaNames
+                      .map(validatePickupAreaText)
+                      .filter(({ ok }) => ok)
+                      .map(({ text }) => resolvePickupArea(areas, text));
+                    const detectedArea = detectedAreas.find(({ status }) => status === 'matched') ?? detectedAreas[0];
+                    if (detectedArea) changePickupArea(detectedArea.label);
+                  }}
+                  onDestination={(destination, destinationPin) => {
+                    changeDriver((data) => ({ ...data, destinationPin, trip: { ...data.trip, destination } }));
+                    clearError('driverBooking.trip.destination');
                   }}
                   onConfirm={confirmTripChoice}
                 />
@@ -1330,9 +1566,12 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
 
               {step.asksQuantity && (
                 <div className="field" data-invalid={errors.bookingQuantity ? 'true' : 'false'}>
-                  <label htmlFor="booking-quantity">Number of {service.rateUnit}s</label>
-                  <input
+                  <label htmlFor="booking-quantity"><span className="field__label-icon"><Clock size={15} /></span>Number of {service.rateUnit}s</label>
+                  <div className="field__control-wrap">
+                    <span className="field__control-icon"><Clock size={16} /></span>
+                    <input
                     id="booking-quantity"
+                    className="has-control-icon"
                     type="number"
                     inputMode="numeric"
                     min={service.bookingQuantity.min}
@@ -1350,7 +1589,8 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
                       }));
                       clearError('bookingQuantity');
                     }}
-                  />
+                    />
+                  </div>
                   <p id="booking-quantity-hint" className={errors.bookingQuantity ? 'field__error' : 'hint'}>
                     {errors.bookingQuantity || `${service.bookingQuantity.min} ${t('booking.toWord')} ${formatQuantity(service.bookingQuantity.max, service.rateUnit)}.`}
                   </p>
@@ -1386,6 +1626,7 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
                   service={service}
                   steps={steps}
                   areaName={areaName}
+                  coveragePending={coveragePending}
                   answers={answers}
                   quote={reviewedQuote}
                   driver={driver}
@@ -1399,43 +1640,44 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
                   distanceRate={terms?.ratePerKmPaise}
                   previousReview={previousReview}
                   rider={riderValue}
+                  favourites={favourites}
                   bookerName={user?.role === 'customer' ? user.displayName : undefined}
                   accountPhone={user?.role === 'customer' ? user.phone : null}
                   selfPhone={selfPhone}
                   onEdit={(index) => go(index)}
-                />
-              )}
-
-              {step.id === 'review' && reviewReady && checkout && (
-                <fieldset className="review__group booking-payment" data-invalid={Boolean(errors.paymentMethod)}
-                  aria-describedby={errors.paymentMethod ? 'booking-payment-error' : undefined}>
-                  <legend>{t('booking.paymentMethod')}</legend>
-                  <label className="booking-payment__option">
-                    <input type="radio" name="paymentMethod" value="online" disabled={!onlineAvailable}
-                      checked={paymentMethod === 'online'} onChange={() => {
-                        updateEntry((entry) => ({ ...entry, paymentMethod: 'online' }));
-                        clearError('paymentMethod');
-                      }} />
-                    <span className="booking-payment__icon"><PaymentCard size={20} /></span>
-                    <span className="booking-payment__copy">
-                      <strong>{t('booking.payOnlineNow')}</strong>
-                      <small>{onlineAvailable ? t('booking.razorpayTestMode') : t('booking.unavailableForBooking')}</small>
-                    </span>
-                  </label>
-                  <label className="booking-payment__option">
-                    <input type="radio" name="paymentMethod" value="offline" checked={paymentMethod === 'offline'}
-                      onChange={() => {
-                        updateEntry((entry) => ({ ...entry, paymentMethod: 'offline' }));
-                        clearError('paymentMethod');
-                      }} />
-                    <span className="booking-payment__icon"><Cash size={20} /></span>
-                    <span className="booking-payment__copy">
-                      <strong>{t('booking.payOffline')}</strong>
-                      <small>{t('booking.paymentDueAfterTrip')}</small>
-                    </span>
-                  </label>
-                  {errors.paymentMethod && <p id="booking-payment-error" className="field__error">{errors.paymentMethod}</p>}
-                </fieldset>
+                >
+                  {checkout && (
+                    <fieldset className="review__group booking-payment" data-invalid={Boolean(errors.paymentMethod)}
+                      aria-describedby={errors.paymentMethod ? 'booking-payment-error' : undefined}>
+                      <legend><span className="field__label-icon"><PaymentCard size={15} /></span>{t('booking.paymentMethod')}</legend>
+                      <label className="booking-payment__option">
+                        <input type="radio" name="paymentMethod" value="online" disabled={!onlineAvailable}
+                          checked={paymentMethod === 'online'} onChange={() => {
+                            updateEntry((entry) => ({ ...entry, paymentMethod: 'online' }));
+                            clearError('paymentMethod');
+                          }} />
+                        <span className="booking-payment__icon"><PaymentCard size={20} /></span>
+                        <span className="booking-payment__copy">
+                          <strong>{t('booking.payOnlineNow')}</strong>
+                          <small>{onlineAvailable ? t('booking.razorpayTestMode') : t('booking.unavailableForBooking')}</small>
+                        </span>
+                      </label>
+                      <label className="booking-payment__option">
+                        <input type="radio" name="paymentMethod" value="offline" checked={paymentMethod === 'offline'}
+                          onChange={() => {
+                            updateEntry((entry) => ({ ...entry, paymentMethod: 'offline' }));
+                            clearError('paymentMethod');
+                          }} />
+                        <span className="booking-payment__icon"><Cash size={20} /></span>
+                        <span className="booking-payment__copy">
+                          <strong>{t('booking.payOffline')}</strong>
+                          <small>{t('booking.paymentDueAfterTrip')}</small>
+                        </span>
+                      </label>
+                      {errors.paymentMethod && <p id="booking-payment-error" className="field__error">{errors.paymentMethod}</p>}
+                    </fieldset>
+                  )}
+                </Review>
               )}
 
             </fieldset>
@@ -1444,6 +1686,9 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
           {problem?.step === step.id && (
             <p className="alert" role="alert">
               {problem.message}
+              {problem.code === 'pickup_staff_review_required' && (
+                <> <button type="button" className="text-link" onClick={requestStaffReview}>{t('booking.requestStaffReview')}</button></>
+              )}
               {(problem.code === 'booking_settings_load_failed' || problem.code === 'booking_check_retry') && (
                 <> <button type="button" className="text-link" onClick={() => runBooking()}>{t('common.retry')}</button></>
               )}
@@ -1471,7 +1716,7 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
                       ? t('booking.checking')
                       : sending
                         ? t('booking.sending')
-                        : checkout ? t('common.bookNow') : t('booking.sendRequest')
+                        : checkout ? t('common.bookNow') : t('common.book')
                     : sending
                       ? t('booking.checking')
                       : step.asksTrip ? t('common.continue') : `${t('booking.nextPrefix')} ${steps[current + 1].title}`}
@@ -1493,14 +1738,23 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
           )}
         </form>
 
-        {!choosing && !showUnavailable && <ServiceSummary service={service} quote={step.id === 'review' ? reviewedQuote : quote} distanceRate={terms?.ratePerKmPaise} />}
+        {!choosing && !reviewing && !showUnavailable && <ServiceSummary service={service} quote={quote} distanceRate={terms?.ratePerKmPaise} />}
       </div>
 
+      {pickerOpen && customerId != null && allowFavourite && step.asksTrip && (
+        <FavouriteDriverDialog favourites={favourites} status={favouritesStatus} selected={selectedFavouriteIds}
+          onRetry={reloadFavourites} onClose={closeFavouritePicker} onConfirm={confirmFavouriteDrivers} />
+      )}
       {askLogin && (
         <LoginDialog
           serviceName={service.name}
+          mode={loginPurposeRef.current === 'favourites' ? 'favourites' : 'send'}
           onSignedIn={(nextToken, nextUser) => {
-            if (loginPurposeRef.current === 'review-entry') {
+            if (loginPurposeRef.current === 'favourites') {
+              setAskLogin(false);
+              reloadFavourites();
+              setPickerOpen(true);
+            } else if (loginPurposeRef.current === 'review-entry') {
               if (step.id === 'review') runReviewEntryCheck(nextToken, nextUser);
               else runBooking(nextToken, nextUser);
             } else {
@@ -1509,6 +1763,7 @@ function BookingFlow({ services, areas, onPending, onBooked, recoveredFailure })
           }}
           onClose={() => {
             setAskLogin(false);
+            if (loginPurposeRef.current === 'favourites') closeFavouritePicker();
             if (step.id === 'review' && !reviewReady) {
               setReviewCheckState({
                 key: reviewCheckKey,
@@ -1579,6 +1834,7 @@ function BookingBackdrop() {
 export default function BookPage() {
   useLocale();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
   const { user, checking, checkFailed, retrySessionCheck } = useAuth();
   const [pending, setPending] = useState(readPendingBooking);
   const [recoveredFailure, setRecoveredFailure] = useState(null);
@@ -1631,7 +1887,7 @@ export default function BookPage() {
       <div className="shell">
         <header className="book__head">
           <h1 className="eyebrow">{t('booking.bookAServiceHeading')}</h1>
-          <BookingBackdrop />
+          {params.get('step') !== 'review' && <BookingBackdrop />}
         </header>
 
         {gated && checking && <p className="loading-note">{t('booking.checkingAccount')}</p>}

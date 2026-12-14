@@ -2,13 +2,14 @@ import { localeBcp47, t } from './i18n.js';
 
 export async function api(path, options = {}) {
   const { token, headers, ...rest } = options;
+  const isFormData = typeof FormData !== 'undefined' && rest.body instanceof FormData;
   const response = await fetch(`/api${path}`, {
     ...rest,
     // The httpOnly session cookie rides along on every call (AUD-003);
     // the Bearer token stays as the in-memory fallback for this tab.
     credentials: 'include',
     headers: {
-      'Content-Type': 'application/json',
+      ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers
     }
@@ -32,10 +33,13 @@ export async function api(path, options = {}) {
     error.counts = data?.counts || null;
     error.status = response.status;
     error.driverBookingSettings = data?.driverBookingSettings;
+    error.pickupCoverage = data?.pickupCoverage;
+    error.pickupArea = data?.pickupArea;
     error.quote = data?.quote;
     error.ratePerKmPaise = data?.ratePerKmPaise;
     if (data?.paymentStatus) error.payment = data;
     if (data?.request) error.request = data.request;
+    if (data?.job) error.job = data.job;
     throw error;
   }
 

@@ -490,7 +490,8 @@ describe('Batch 9 user depth', () => {
         }
       }
     });
-    assert.equal(favouriteCheck.status, 200, JSON.stringify(favouriteCheck.data));
+    assert.equal(favouriteCheck.status, 400, JSON.stringify(favouriteCheck.data));
+    assert.ok(favouriteCheck.data.details?.['driverBooking.favoriteEmployeeId']);
 
     const strangerCheck = await raw('/booking/check', {
       token: customerTokenA, method: 'POST',

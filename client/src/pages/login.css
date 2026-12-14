@@ -78,6 +78,51 @@
   margin-top: var(--s-3);
 }
 
+.login-card__apply-link {
+  font-size: var(--step--1);
+}
+
+.login-id-type-label {
+  display: block;
+  margin-bottom: var(--s-1);
+  font-size: var(--step--1);
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.login-id-types {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-1);
+  padding: 4px;
+  border-radius: var(--radius-control);
+  background: var(--bg-soft);
+}
+
+.login-id-type {
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--step--1);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.login-id-type:hover,
+.login-id-type.is-active {
+  border-color: var(--line);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.login-id-type.is-active {
+  box-shadow: var(--shadow-sm);
+}
+
 .login-card__aside {
   grid-area: aside;
   position: relative;

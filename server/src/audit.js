@@ -36,27 +36,44 @@ function detailText(detail) {
 // `req` is the Express request (actor read from req.user); a plain
 // { id, display_name, role } actor object also works, and null records a
 // system actor (used by offer expiry). detail is stored as JSON text.
+async function insertAudit(execute, reqOrActor, action, entityType, entityId, detail) {
+  if (!action || !entityType) return null;
+  const actor = actorOf(reqOrActor);
+  const enrichedDetail = actor.adminRole && detail && typeof detail === 'object' && !Array.isArray(detail)
+    ? { ...detail, adminRole: actor.adminRole }
+    : detail;
+  const result = await execute(
+    `INSERT INTO admin_audit_log (actor_id, actor_name, actor_role, action, entity_type, entity_id, detail)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      actor.id != null ? Number(actor.id) : null,
+      actor.name ? String(actor.name).slice(0, 120) : null,
+      actor.role ? String(actor.role).slice(0, 32) : null,
+      String(action).slice(0, 64),
+      String(entityType).slice(0, 64),
+      entityId != null && Number.isFinite(Number(entityId)) ? Number(entityId) : null,
+      detailText(enrichedDetail)
+    ]
+  );
+  return result.insertId ?? null;
+}
+
 export async function writeAudit(reqOrActor, action, entityType, entityId, detail) {
   try {
-    if (!action || !entityType) return null;
-    const actor = actorOf(reqOrActor);
-    const enrichedDetail = actor.adminRole && detail && typeof detail === 'object' && !Array.isArray(detail)
-      ? { ...detail, adminRole: actor.adminRole }
-      : detail;
-    const result = await query(
-      `INSERT INTO admin_audit_log (actor_id, actor_name, actor_role, action, entity_type, entity_id, detail)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [
-        actor.id != null ? Number(actor.id) : null,
-        actor.name ? String(actor.name).slice(0, 120) : null,
-        actor.role ? String(actor.role).slice(0, 32) : null,
-        String(action).slice(0, 64),
-        String(entityType).slice(0, 64),
-        entityId != null && Number.isFinite(Number(entityId)) ? Number(entityId) : null,
-        detailText(enrichedDetail)
-      ]
-    );
-    return result.insertId ?? null;
+    return await insertAudit(query, reqOrActor, action, entityType, entityId, detail);
+  } catch (error) {
+    console.warn('Audit write failed', error?.code || error?.name || 'Error');
+    return null;
+  }
+}
+
+// Same best-effort insert on a transaction connection, so the audit
+// row commits or rolls back with the change it records (spec 0019
+// area catalog writes).
+export async function writeAuditTx(db, reqOrActor, action, entityType, entityId, detail) {
+  try {
+    const execute = async (sql, params) => (await db.execute(sql, params))[0];
+    return await insertAudit(execute, reqOrActor, action, entityType, entityId, detail);
   } catch (error) {
     console.warn('Audit write failed', error?.code || error?.name || 'Error');
     return null;

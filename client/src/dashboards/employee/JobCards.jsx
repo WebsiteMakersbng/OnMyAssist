@@ -162,6 +162,7 @@ export function OfferCard({ item, busy, failure, onAccept, onDecline }) {
       {(request.areaName || request.area?.name) && (
         <p className="muted request__meta">Area: {request.areaName || request.area.name}</p>
       )}
+      {item.isFavoritePriority && <p className="hint">{t('job.favouritePriority')}</p>}
       {expiresMs !== null && Number.isFinite(expiresMs) && (
         <p className={expired ? 'alert' : 'hint'} role={expired ? 'alert' : 'status'}>
           {expired ? t('job.offerExpired') : `${t('job.expiresIn')} ${formatCountdown(expiresMs)}`}

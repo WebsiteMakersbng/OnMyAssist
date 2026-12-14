@@ -72,10 +72,12 @@ publicRouter.post('/booking/check', bookingCheckLimiter, async (req, res, next) 
     } else if (req.body && typeof req.body === 'object' && Object.hasOwn(req.body, 'selfPhone') && req.body.selfPhone !== undefined) {
       return res.status(401).json({ error: 'Sign in again.' });
     }
-    const { failure, service, quote, ratePerKmPaise, checkout } = await checkBooking(req.body, { booker, submitting: false });
+    const { failure, service, quote, ratePerKmPaise, checkout, pickupArea, pickupCoverage } = await checkBooking(req.body, { booker, submitting: false });
     if (failure) return res.status(failure.status).json(failure.body);
     return res.json({
       ok: true, quote,
+      ...(pickupArea && { pickupArea }),
+      ...(pickupCoverage && { pickupCoverage }),
       ...(checkout ? { checkout, driverBookingSettings: service.driverBookingSettings } : { ratePerKmPaise }),
       driverVehicleOptions: service.driverVehicleOptions
     });

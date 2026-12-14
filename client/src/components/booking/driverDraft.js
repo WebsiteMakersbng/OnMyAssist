@@ -18,8 +18,16 @@ function syncCategoryChoice(id, current, previous, pending) {
   return next?.id ?? '';
 }
 
+export function favoriteIdsOf(driver) {
+  const raw = driver?.favoriteEmployeeIds
+    ?? (driver?.favoriteEmployeeId != null ? [driver.favoriteEmployeeId] : []);
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))];
+}
+
 export function syncDriverDraft(saved, answers, settings, homeDate) {
   const { settings: previous, legacyTripArea, pending = [], ...data } = saved || {};
+  const favoriteEmployeeIds = favoriteIdsOf(data);
   const choices = { ...data.choices };
   const trip = { ...data.trip };
   const waiting = new Set(pending);
@@ -33,18 +41,12 @@ export function syncDriverDraft(saved, answers, settings, homeDate) {
     }
     const options = settings[group].choices;
     if (!previous) {
-      choices[group] = settings[group].defaultId;
+      choices[group] = group === 'driverPreference' ? 'on_demand' : settings[group].defaultId;
       continue;
     }
     // Details owns the rider choice; a settings refresh must not reset it.
     if (group === 'rider') continue;
-    if (group === 'driverPreference') {
-      if (options.length === 1 && choices[group] !== options[0].id) {
-        choices[group] = options[0].id;
-        waiting.delete(group);
-      }
-      if (choices[group] === 'favorite' && !data.favoriteEmployeeId) waiting.add(group);
-    }
+    if (group === 'driverPreference' && choices[group] === 'favorite' && !favoriteEmployeeIds.length) waiting.add(group);
     const id = choices[group];
     const option = options.find((choice) => choice.id === id);
     if (!option) {
@@ -93,17 +95,29 @@ export function syncDriverDraft(saved, answers, settings, homeDate) {
       choices.timing = 'schedule';
     }
   }
-  return { ...data, settings, choices, trip, pin, pending: [...waiting] };
+  const { favoriteEmployeeId: _legacyFavorite, favoriteEmployeeIds: _rawFavoriteIds, ...rest } = data;
+  // A new point needs a new review choice. An unchanged manual pickup
+  // can keep its explicit choice even though it has never had a point.
+  if (!pin) {
+    if (data.pin || rest.postalProof || !address || policy.pinRequired) delete rest.coverageReviewRequested;
+    delete rest.postalCode;
+    delete rest.postalProof;
+  }
+  return {
+    ...rest, settings, choices, trip, pin, pending: [...waiting],
+    ...(favoriteEmployeeIds.length ? { favoriteEmployeeIds } : {})
+  };
 }
 
 export function tripPayload(driver) {
-  const { settings, choices, trip, pin, favoriteEmployeeId } = driver;
+  const { settings, choices, trip, pin } = driver;
+  const favoriteEmployeeIds = favoriteIdsOf(driver);
   const position = settings.mapPickup.enabled ? normalizePin(pin) : undefined;
   return {
     revision: settings.revision,
     choices,
-    ...(choices.driverPreference === 'favorite' && favoriteEmployeeId
-      ? { favoriteEmployeeId: Number(favoriteEmployeeId) } : {}),
+    ...(choices.driverPreference === 'favorite' && favoriteEmployeeIds.length
+      ? { favoriteEmployeeIds } : {}),
     pickupPin: position,
     trip: {
       pickupAddress: trip.pickupAddress,
@@ -111,7 +125,7 @@ export function tripPayload(driver) {
         ? { pickupApartment: trip.pickupApartment } : {}),
       ...(typeof trip.pickupLandmark === 'string' && trip.pickupLandmark
         ? { pickupLandmark: trip.pickupLandmark } : {}),
-      destination: trip.destination,
+      ...(choices.tripType === 'one_way' && { destination: trip.destination }),
       ...(trip.approxDistanceKm !== undefined && trip.approxDistanceKm !== '' && Number(trip.approxDistanceKm) > 0
         ? { approxDistanceKm: Number(trip.approxDistanceKm) } : {}),
       ...(choices.timing === 'schedule' && { schedule: trip.schedule }),

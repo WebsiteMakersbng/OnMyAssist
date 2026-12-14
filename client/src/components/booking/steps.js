@@ -11,6 +11,7 @@ import {
   structuredTripFields,
   tripPickupWindow
 } from '../../../../shared/driver-trip.mjs';
+import { validatePickupAreaText } from '../../../../shared/pickup-area.mjs';
 import { normalizePin, selectedCategory } from './driverDraft.js';
 import { RIDER_CONTACT, RIDER_SELF, resolveRider, validateRider } from './riderDraft.js';
 import { VEHICLE_GROUPS } from './vehicleDraft.js';
@@ -34,7 +35,7 @@ function stepFor(field) {
 
 const PAGES = [
   { id: 'plan', get title() { return t('booking.stepPlan'); }, get heading() { return t('booking.stepPlanTripHeading'); } },
-  { id: 'where', get title() { return t('booking.location'); }, get heading() { return t('booking.stepWhereHeading'); } },
+  { id: 'where', get title() { return t('booking.location'); }, get heading() { return t('booking.stepWhereHeading'); }, get subheading() { return t('booking.stepWhereSubheading'); } },
   { id: 'when', get title() { return t('booking.stepSchedule'); }, get heading() { return t('booking.stepWhenHeading'); } },
   { id: 'details', get title() { return t('booking.stepDetails'); }, get heading() { return t('booking.stepDetailsHeading'); } }
 ];
@@ -62,7 +63,9 @@ export function buildSteps(service, areas = []) {
     const asksVehicle = page.id === 'plan' && (driverAssist || Boolean(service.driverVehicleOptions));
     const asksTripCategory = page.id === 'plan' && (structured || Boolean(service.driverTripArea));
     const asksTrip = page.id === 'where' && structured;
-    const asksArea = page.id === 'where' && !legacy && areas.length > 0;
+    // Structured Location always asks the typed pickup area (spec
+    // 0017), even with an empty catalog; other modes need areas.
+    const asksArea = page.id === 'where' && !legacy && (areas.length > 0 || structured);
     const asksRider = page.id === 'details';
     const asksQuantity = page.id === 'when' && Boolean(service.bookingQuantity);
     return {
@@ -78,7 +81,7 @@ export function buildSteps(service, areas = []) {
       asksQuantity,
       // Names under which the server reports problems for this page.
       keys: [
-        ...(asksArea ? ['areaId'] : []),
+        ...(asksArea ? ['areaId', 'pickupAreaText'] : []),
         ...(asksTripCategory ? [TRIP_CATEGORY_ERROR] : []),
         ...fields.map((field) => field.key),
         ...(asksQuantity ? ['bookingQuantity'] : [])
@@ -207,8 +210,10 @@ function validateStructuredLocation(driver, details, now) {
       details[`driverBooking.${group}`] ??= t('booking.selectOrConfirmChoice');
     }
   }
-  if (driver.choices?.driverPreference === 'favorite' && !driver.favoriteEmployeeId) {
-    details['driverBooking.favoriteEmployeeId'] = t('booking.chooseSavedDriver');
+  if (driver.choices?.driverPreference === 'favorite'
+    && !(driver.favoriteEmployeeIds?.length || driver.favoriteEmployeeId)) {
+    details['driverBooking.favoriteEmployeeIds'] = t('booking.chooseSavedDrivers');
+    details['driverBooking.favoriteEmployeeId'] = t('booking.chooseSavedDrivers');
   }
   const mapPickup = driver.settings?.mapPickup;
   if (mapPickup?.pinRequired && !normalizePin(driver.pin)) {
@@ -232,7 +237,7 @@ function validateStructuredLocation(driver, details, now) {
     }
   }
   const destination = typeof trip.destination === 'string' ? trip.destination.trim() : '';
-  if (!destination || destination.length > 500) {
+  if (driver.choices?.tripType === 'one_way' && (!destination || destination.length > 500)) {
     details['driverBooking.trip.destination'] = 'Enter a destination of 1 to 500 characters.';
   }
   const rawDistance = trip.approxDistanceKm;
@@ -279,6 +284,8 @@ export function firstBlockingStep(steps, {
   service,
   areas = [],
   areaId = '',
+  pickupAreaText = '',
+  pickupPinMode = false,
   answers = {},
   quantity,
   vehicle,
@@ -313,7 +320,16 @@ export function firstBlockingStep(steps, {
       }
     }
 
-    if (page.asksArea && areas.length > 0 && !areas.some(({ id }) => String(id) === String(areaId))) {
+    if (page.asksArea && page.asksTrip) {
+      // Structured Location: valid typed text passes here; an exact
+      // catalog match is server-checked, unmatched text goes to
+      // coverage review instead of blocking (spec 0017). PIN mode
+      // (spec 0019) never gates on the typed label.
+      if (!pickupPinMode) {
+        const typed = validatePickupAreaText(pickupAreaText);
+        if (!typed.ok) details.pickupAreaText = typed.error;
+      }
+    } else if (page.asksArea && areas.length > 0 && !areas.some(({ id }) => String(id) === String(areaId))) {
       details.areaId = t('booking.chooseAreaEllipsis');
     }
 

@@ -307,9 +307,11 @@ describe('Batch 1 security core', () => {
     assert.equal(common.status, 400, JSON.stringify(common.data));
     assert.ok(common.data.details?.password);
 
-    const valid = await post({ displayName: 'Valid Pass', username: 'secvalid1', password: 'secret123', serviceIds: [serviceId] });
+    const valid = await post({ displayName: 'Valid Pass', loginEmail: 'secvalid@example.test', password: 'secret123', serviceIds: [serviceId] });
     assert.equal(valid.status, 201, JSON.stringify(valid.data));
-    assert.equal(valid.data.employee.username, 'secvalid1');
+    // Spec 0015: the internal username is server generated, never chosen.
+    assert.match(valid.data.employee.username, /^emp_[0-9a-f]+$/);
+    assert.equal(valid.data.employee.loginEmail, 'secvalid@example.test');
   });
 
   it('AUD-005: payout needs a paid booking and an override reason above the price', async () => {

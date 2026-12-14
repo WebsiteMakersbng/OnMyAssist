@@ -2,7 +2,7 @@ import { localizedLabels } from '../../i18n.js';
 
 // Sub pages of the admin dashboard, as they appear in the address.
 export const ADMIN_SECTIONS = [
-  'requests', 'finance', 'employees', 'areas', 'services', 'payouts',
+  'requests', 'finance', 'employees', 'hiring', 'areas', 'services', 'payouts',
   'enquiries', 'customers', 'issues', 'audit-log', 'profile'
 ];
 

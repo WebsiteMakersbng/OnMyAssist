@@ -18,6 +18,23 @@ Load each skill when its step applies. Use the skill loader if available,
 or read the skill's `SKILL.md` in the user skills directory. If a skill
 cannot be loaded, say so once and follow the guidance above.
 
+## JS Mastery Pro skills in Muse
+
+The JS Mastery Pro workflow skills (`scope`, `audit`, `architect`,
+`develop`, `check`, `test`, `document`, `sync`, `debug`) are installed for
+Muse at `~/.config/muse/skills/<name>/SKILL.md`. Muse has no
+`/scope`-style slash command; its native forms are `/skill <name> [prompt]`
+and the `/skills` picker. In the Muse TUI, an unknown `/name` can still be
+sent with **Send as prompt**.
+
+A plain message starting with `/scope`, `/audit`, `/architect`, `/develop`,
+`/check`, `/test`, `/document`, `/sync`, or `/debug` is a skill invocation:
+load that skill before doing anything else (skill loader, else read its
+`SKILL.md` and the files it references relative to its own folder), then
+follow it, treating the rest of the message as its argument (for example
+`verify` in `/check verify`). Never answer that `/<name>` is not a command.
+The name must match exactly, with nothing appended.
+
 ## Project shape
 
 - `client/` — React 19 + Vite 7 app (React Router). Dev server on port

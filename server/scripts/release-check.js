@@ -3,6 +3,7 @@ import { pool, query } from '../src/db.js';
 import { driverBookingEnabled, driverBookingMode, DRIVER_ASSIST_SLUG } from '../src/driver-booking.js';
 import { livePaymentsEnabled, razorpayConfig, sandboxCheckoutEnabled } from '../src/checkout-terms.js';
 import { vapidConfigured } from '../src/notifications.js';
+import { pinCodeCoverageEnabled, postalProofKey } from '../src/pickup-postal.js';
 
 const env = process.env;
 const blockers = [];
@@ -14,11 +15,17 @@ const commission = env.PLATFORM_COMMISSION_PERCENT?.trim();
 if (config.env !== 'production') blockers.push('Set NODE_ENV=production.');
 if (env.DEMO_SEED === 'true') blockers.push('Disable DEMO_SEED for launch.');
 if (!driverBookingEnabled()) blockers.push('Enable structured Driver Assist booking after validating the catalog.');
+if (pinCodeCoverageEnabled() && !postalProofKey()) {
+  blockers.push('Set PICKUP_POSTAL_PROOF_SECRET to a base64 secret of at least 32 bytes before enabling PIN code coverage.');
+}
 if (config.otpEnabled && !webhook && !env.PHONE_OTP_WEBHOOK_URL?.trim()) {
   blockers.push('Configure an SMS gateway for phone OTP.');
 }
 if (!webhook && !env.PASSWORD_RESET_WEBHOOK_URL?.trim() && !env.SMTP_HOST?.trim()) {
   blockers.push('Configure password reset email delivery.');
+}
+if (!webhook && !env.PHONE_OTP_WEBHOOK_URL?.trim()) {
+  blockers.push('Configure SMS delivery (NOTIFY_WEBHOOK_URL) for employee hiring codes and mobile password resets.');
 }
 if (!webhook && !env.SMTP_HOST?.trim()) blockers.push('Configure lifecycle notification delivery.');
 if (!Number.isFinite(notificationInterval) || notificationInterval <= 0) {
@@ -47,9 +54,12 @@ try {
     blockers.push('Save valid Driver Assist settings with a description and distinct rate for each trip category.');
   }
   await query(`
-    SELECT s.session_version, n.attempts, o.verified_expires_at, r.payment_deadline, l.request_id, p.employee_id
+    SELECT s.session_version, n.attempts, o.verified_expires_at, r.payment_deadline, l.request_id, p.employee_id,
+      hj.revision, ha.expires_at, hd.id, hv.verified_at, hsa.payload_digest
     FROM sessions s, notifications n, phone_otps o, service_requests r,
-      request_locations l, push_subscriptions p
+      request_locations l, push_subscriptions p,
+      hiring_jobs hj, hiring_applications ha, hiring_application_documents hd,
+      hiring_contact_verifications hv, hiring_submission_attempts hsa
     LIMIT 0
   `);
 } catch (error) {

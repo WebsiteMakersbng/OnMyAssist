@@ -5,6 +5,8 @@ import EmptyState from '../../components/EmptyState.jsx';
 import LoadingState from '../../components/LoadingState.jsx';
 import PaymentStatus from '../PaymentStatus.jsx';
 import { DispatchPayment } from './RequestsPanel.jsx';
+import { Alert, Car, Cash, Check, Clock, Close, Refresh, User } from '../../components/Icons.jsx';
+import { STATUS_LABELS } from './sections.js';
 
 const PAYMENT_STATUS_OPTIONS = [
   ['', t('finance.allPaymentStates')],
@@ -16,6 +18,17 @@ const PAYMENT_STATUS_OPTIONS = [
   ['refunded', t('payStatus.refunded')],
   ['closed_unpaid', t('payStatus.closedUnpaid')]
 ];
+
+const PAYMENT_LABELS = Object.fromEntries(
+  PAYMENT_STATUS_OPTIONS.filter(([value]) => value).map(([value, label]) => [value, label])
+);
+const PAYMENT_ICONS = {
+  paid: Check, offline_due: Clock, online_pending: Refresh,
+  refund_due: Alert, refund_pending: Refresh, refunded: Check, closed_unpaid: Close
+};
+const REQUEST_STATUS_ICONS = {
+  new: User, assigned: Clock, accepted: Check, in_progress: Refresh, completed: Check, cancelled: Close
+};
 
 // Finance queue (AUD-016): bookings filtered server-side by payment status
 // and exception code, with totals. Verify, collection, and refund actions
@@ -72,27 +85,52 @@ export default function FinancePanel({ token }) {
   const exceptionOptions = summary ? Object.keys(summary.byException).sort() : [];
   const totals = summary
     ? Object.entries(summary.byPaymentStatus)
-      .filter(([status]) => status !== 'none')
+      .filter(([status]) => status !== 'none' && status !== 'refund_due')
       .sort((a, b) => a[0].localeCompare(b[0]))
     : [];
 
   return (
-    <section className="dash-section">
+    <section className="dash-section finance-section">
       <div className="dash-section__head">
         <h2>{t('finance.title')}</h2>
-        <button type="button" className="btn btn--ghost btn--small" onClick={() => setRevision((value) => value + 1)}>{t('earnings.refresh')}</button>
+        <span className="admin-section__tools">
+          <button type="button" className="icon-btn" onClick={() => setRevision((value) => value + 1)} aria-label={t('earnings.refresh')}><Refresh size={16} /></button>
+        </span>
       </div>
 
       {error && <p className="alert" role="alert">{error}</p>}
 
       {summary && (
-        <p className="muted finance-totals" role="status">
-          {t('finance.refundsDueLabel')} <strong>{summary.refundDueCount}</strong> bookings · {formatRate(summary.refundDueTotal)}
-          {totals.length > 0 && <> · {totals.map(([status, total]) => `${status}: ${total.count} (${formatRate(total.amount)})`).join(' · ')}</>}
-        </p>
+        <div className={`finance-stats${totals.length + 1 <= 2 ? ' finance-stats--cols-2' : totals.length + 1 === 3 ? ' finance-stats--cols-3' : ''}`} role="group" aria-label={t('finance.title')}>
+          <button type="button" className="finance-stat finance-stat--headline" data-payment-status="refund_due"
+            aria-pressed={paymentStatus === 'refund_due'}
+            onClick={() => setPaymentStatus(paymentStatus === 'refund_due' ? '' : 'refund_due')}>
+            <span className="finance-stat__icon"><Cash size={20} /></span>
+            <span className="finance-stat__main">
+              <span className="finance-stat__label">{t('finance.refundsDueLabel').replace(/:\s*$/, '')}</span>
+              <span className="finance-stat__amount">{formatRate(summary.refundDueTotal)}</span>
+            </span>
+            <strong>{summary.refundDueCount}</strong>
+          </button>
+          {totals.map(([status, total]) => {
+            const Icon = PAYMENT_ICONS[status] || Cash;
+            return (
+              <button key={status} type="button" className="finance-stat" data-payment-status={status}
+                aria-pressed={paymentStatus === status}
+                onClick={() => setPaymentStatus(paymentStatus === status ? '' : status)}>
+                <span className="finance-stat__icon"><Icon size={20} /></span>
+                <span className="finance-stat__main">
+                  <span className="finance-stat__label">{PAYMENT_LABELS[status] || status}</span>
+                  <span className="finance-stat__amount">{formatRate(total.amount)}</span>
+                </span>
+                <strong>{total.count}</strong>
+              </button>
+            );
+          })}
+        </div>
       )}
 
-      <div className="dispatch-tools">
+      <div className="dispatch-tools finance-tools">
         <label>{t('currentBookings.paymentStatus')}
           <select value={paymentStatus} onChange={(event) => setPaymentStatus(event.target.value)}>
             {PAYMENT_STATUS_OPTIONS.map(([value, label]) => (
@@ -125,20 +163,41 @@ export default function FinancePanel({ token }) {
 
       {requests && requests.length > 0 && (
         <ul className="dispatch-list">
-          {requests.map((request) => (
-            <li key={request.id} className="dispatch-row">
-              <div className="dispatch-summary">
-                <div><strong>{request.serviceName}</strong><small>{request.reference} · {request.area?.name || t('adminOverview.noArea')}</small></div>
-                <div><strong>{request.customer?.displayName}</strong><small>{formatRate(request.priceAmount)}</small></div>
-                <div><span className="dispatch-badge" data-stage={request.status}>{request.status}</span></div>
-              </div>
-              <PaymentStatus request={request} />
-              {request.paymentDetails?.exceptionCode && (
-                <p className="alert">{request.paymentDetails.exceptionCode}</p>
-              )}
-              <DispatchPayment request={request} busy={busy} onPayment={paymentAction} />
-            </li>
-          ))}
+          {requests.map((request) => {
+            const StatusIcon = REQUEST_STATUS_ICONS[request.status] || Close;
+            const initials = (request.customer?.displayName || '').trim().split(/\s+/).slice(0, 2)
+              .map((word) => word[0] || '').join('').toUpperCase();
+            return (
+              <li key={request.id} className="dispatch-row finance-row" data-stage={request.status}>
+                <div className="dispatch-summary finance-summary">
+                  <div className="dispatch-service-cell">
+                    <span className="dispatch-service-icon" aria-hidden="true"><Car size={36} /></span>
+                    <div>
+                      <strong>{request.serviceName}</strong>
+                      <small>{request.reference} · {request.area?.name || t('adminOverview.noArea')}</small>
+                      <PaymentStatus request={request} />
+                    </div>
+                  </div>
+                  <div className="dispatch-customer">
+                    <span className="dispatch-avatar" aria-hidden="true">{initials}</span>
+                    <div>
+                      <strong>{request.customer?.displayName}</strong>
+                      <small>{formatRate(request.priceAmount)}</small>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="dispatch-badge" data-stage={request.status}><StatusIcon size={14} />{STATUS_LABELS[request.status] || request.status}</span>
+                  </div>
+                </div>
+                {request.paymentDetails?.exceptionCode && (
+                  <p className="alert">{request.paymentDetails.exceptionCode}</p>
+                )}
+                <div className="finance-actions">
+                  <DispatchPayment request={request} busy={busy} onPayment={paymentAction} />
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

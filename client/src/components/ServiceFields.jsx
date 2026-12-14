@@ -1,6 +1,6 @@
 import { t, useLocale } from '../i18n.js';
 import { useEffect, useRef, useState } from 'react';
-import { Pin } from './Icons.jsx';
+import { Briefcase, Calendar, Clock, Edit, Mail, Phone, Pin, Tag } from './Icons.jsx';
 
 const INPUT_TYPES = { text: 'text', number: 'number', phone: 'tel', email: 'email', date: 'date', time: 'time' };
 
@@ -97,6 +97,24 @@ export function LocationField({ id, value, onChange, describedBy }) {
 // compact group instead of each taking a full-width row.
 const PICKUP_KEYS = ['pickup_address', 'pickup_apartment', 'pickup_landmark'];
 
+const FIELD_ICONS = {
+  date: Calendar,
+  time: Clock,
+  phone: Phone,
+  email: Mail,
+  location: Pin,
+  number: Tag,
+  select: Tag,
+  text: Edit,
+  textarea: Edit
+};
+
+const PICKUP_ICONS = {
+  pickup_address: Pin,
+  pickup_apartment: Briefcase,
+  pickup_landmark: Pin
+};
+
 // Renders the admin-defined request fields for one service.
 export default function ServiceFields({ fields, answers, errors, onChange }) {
   useLocale();
@@ -111,6 +129,8 @@ export default function ServiceFields({ fields, answers, errors, onChange }) {
       'aria-describedby': errors[field.key] ? `${id}-error` : undefined
     };
     const isPickup = PICKUP_KEYS.includes(field.key);
+    const FieldIcon = PICKUP_ICONS[field.key] || FIELD_ICONS[field.type] || Edit;
+    const wrapIcon = field.type !== 'location' && field.type !== 'textarea';
 
     let control;
     if (field.type === 'location') {
@@ -119,7 +139,7 @@ export default function ServiceFields({ fields, answers, errors, onChange }) {
       control = <textarea {...common} value={value || ''} onChange={(event) => onChange(field.key, event.target.value)} />;
     } else if (field.type === 'select' && !isPickup) {
       control = (
-        <select {...common} value={value || ''} onChange={(event) => onChange(field.key, event.target.value)}>
+        <select {...common} className={wrapIcon ? 'has-control-icon' : undefined} value={value || ''} onChange={(event) => onChange(field.key, event.target.value)}>
           <option value="">{t('common.choose')}</option>
           {field.options.map((option) => (
             <option key={option} value={option}>
@@ -132,11 +152,20 @@ export default function ServiceFields({ fields, answers, errors, onChange }) {
       control = (
         <input
           {...common}
+          className={wrapIcon ? 'has-control-icon' : undefined}
           type={isPickup ? 'text' : INPUT_TYPES[field.type] || 'text'}
           min={!isPickup && field.type === 'date' ? today() : undefined}
           value={value || ''}
           onChange={(event) => onChange(field.key, event.target.value)}
         />
+      );
+    }
+    if (wrapIcon) {
+      control = (
+        <div className="field__control-wrap">
+          <span className="field__control-icon"><FieldIcon size={16} /></span>
+          {control}
+        </div>
       );
     }
 
@@ -151,7 +180,7 @@ export default function ServiceFields({ fields, answers, errors, onChange }) {
         data-invalid={invalid}
       >
         <label htmlFor={id}>
-          {field.label} {!field.required && <span className="hint">{t('common.optional')}</span>}
+          <span className="field__label-icon"><FieldIcon size={15} /></span>{field.label} {!field.required && <span className="hint">{t('common.optional')}</span>}
         </label>
         {control}
         {errors[field.key] && (

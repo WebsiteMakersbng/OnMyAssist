@@ -7,7 +7,7 @@ export const DEMO_ACCOUNTS_ENABLED = showDemoAccounts;
 
 export const DEMO_ACCOUNTS = showDemoAccounts ? {
   customer: { username: 'customer', password: 'customer123' },
-  employee: { username: 'employee', password: 'employee123' },
+  employee: { username: '9000011111', password: 'employee123' },
   admin: { username: 'admin', password: 'admin123' }
 } : {
   customer: { username: '', password: '' },

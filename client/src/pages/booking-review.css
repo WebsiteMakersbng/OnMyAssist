@@ -1,0 +1,248 @@
+.book:has(.book__grid--review) {
+  --book-card-bg: var(--card);
+  padding-block: clamp(1.25rem, 3vw, 2.5rem) clamp(2rem, 5vw, 4rem);
+  background: var(--bg-soft);
+}
+
+.book:has(.book__grid--review) .shell {
+  max-width: 74rem;
+}
+
+.book:has(.book__grid--review) .book__head {
+  margin-bottom: 0.875rem;
+}
+
+.book:has(.book__grid--review) .stepbar {
+  margin-bottom: 1.25rem;
+  padding-block: 0.5rem;
+  border-color: var(--line);
+  border-radius: 0.875rem;
+  box-shadow: none;
+}
+
+.book:has(.book__grid--review) .stepbar__button[data-done='true'] .stepbar__dot {
+  background: var(--accent-wash);
+}
+
+.book:has(.book__grid--review) .stepbar__item[data-done='true']::after {
+  background: var(--line-strong);
+}
+
+.book__grid--review .book__panel {
+  padding: clamp(0.875rem, 3vw, 1.75rem);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: none;
+}
+
+.book__grid--review .book__heading {
+  margin-bottom: 1rem;
+  font-size: clamp(1.65rem, 4vw, 2.375rem);
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+}
+
+.review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.45fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.review__details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.review__service,
+.review .review__card {
+  padding: 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
+}
+
+.review__service {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 0.75rem;
+  background: var(--bg-soft);
+}
+
+.review__service h3 {
+  font-size: 1.125rem;
+  line-height: 1.25;
+}
+
+.review__service small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.review__service .review__edit {
+  margin-inline-start: auto;
+}
+
+.review__card[data-wide='true'] {
+  grid-column: 1 / -1;
+}
+
+.review .review__head {
+  gap: 0.5rem;
+  margin-bottom: 0.625rem;
+}
+
+.review__head h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  line-height: 1.25;
+}
+
+.review__icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  background: var(--accent-wash);
+  color: var(--accent-2);
+}
+
+.review__service .review__icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  background: var(--amber-wash);
+  color: var(--amber-text);
+}
+
+.review .review__edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--card);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.review .review__edit:hover {
+  background: var(--accent-wash);
+}
+
+.review .review__card dl {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 0.5rem 0.875rem;
+}
+
+.review .review__card dd {
+  line-height: 1.4;
+}
+
+.review__receipt {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: 0.875rem;
+  background: var(--bg-soft);
+}
+
+.review__receipt .review__pricing {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0;
+}
+
+.review__receipt .review__price--total {
+  display: grid;
+  gap: 0.125rem;
+  margin: 0 0 0.25rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.625rem;
+  background: #0a2247;
+  color: #dbe6f5;
+  font-size: 0.875rem;
+}
+
+.review__receipt .review__price--total strong {
+  color: #fff;
+  font-size: clamp(1.625rem, 4vw, 2.375rem);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.review__receipt .review__pricing > p:not(.review__price--total, .alert) {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.review__receipt .booking-payment {
+  padding-block: 0.25rem 0;
+}
+
+.review__help,
+.review__receipt .policy-links {
+  margin: 0;
+  padding-top: 0.625rem;
+  border-top: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.review__help {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.review__help a {
+  color: var(--text);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.review__receipt .policy-links {
+  gap: 0.25rem 0.75rem;
+}
+
+.book__grid--review .book__nav {
+  margin-top: 1rem;
+  padding-top: 0.875rem;
+}
+
+@media (max-width: 49rem) {
+  .review {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 40rem) {
+  .book:has(.book__grid--review) .stepbar__title {
+    position: absolute;
+    display: block;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 34rem) {
+  .review__details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

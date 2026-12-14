@@ -20,13 +20,18 @@ Customers can plan a driver trip from `/book?service=driver-assist&step=where`. 
 | 13 | Booking popup sign up | Next booking release | in-progress |
 | 14 | Remove Discard draft option | Next booking release | in-progress |
 | 18 | Driver Assist booking step order | Next booking release | in-progress |
+| 21 | Type your pickup area | Next booking release | in-progress |
+| 22 | Home hero search bar | Next booking release | done |
+| 23 | Pickup coverage by PIN code | Next booking release | in-progress |
 | 15 | Customer dashboard redesign | Customer dashboard | in-progress |
+| 6 | Driver preference | Customer dashboard, then next booking release | done |
 | 16 | Employee dashboard redesign | Employee dashboard | in-progress |
 | 17 | Employee service eligibility | Employee dashboard | done |
+| 19 | Employee job applications | Employee hiring | done |
+| 20 | Simplify Driver sign in | Employee hiring | done |
 | 3 | Driver Assist booking settings | Earlier work | in-progress |
 | 4 | Trip choices and rider details | Earlier work | in-progress |
 | 5 | Map pickup | Earlier work | in-progress |
-| 6 | Driver preference | Earlier work | planned |
 
 ## Current
 
@@ -190,6 +195,64 @@ Advance as soon as the customer selects a service card. Give vehicle choices and
 
 Code in `client/src/pages/BookPage.jsx`, `client/src/components/booking/steps.js`, `client/src/components/booking/ServicePicker.jsx`, `client/src/components/booking/VehicleFields.jsx`, `client/src/components/booking/RiderFields.jsx`, `client/src/i18n.js`, and `client/src/styles.css`.
 
+### 21. Type your pickup area · in-progress
+
+Find services by name in a plain search field on Home and Services. Type your pickup area on the Location step of a Driver Assist booking.
+
+**Done when** Home and Services let you find and book a service without choosing an area. The **Pickup area** text field matches supported names regardless of capitalization or extra spaces. You can submit an unmatched pickup with either available payment method. Dispatch staff can approve that booking for eligible drivers across all areas or decline it and use the existing refund process. Home hero search results, including the no match message, float below the search bar without pushing the page layout.
+
+- [x] Design it (spec) in [0017. Type your pickup area](../../specs/_root/0017-type-your-pickup-area.md)
+- [x] Build it: `/develop Type your pickup area`
+  - [x] Replace the public Location selectors with service name search (`AC-1`).
+  - [x] Float Home hero search results below the search bar without pushing layout, for matches and the no match message alike (`AC-1`).
+    - Verified live: on Home, a match and the no match message both float 8px below the bar with the hero checks unmoved, and the result link opens booking. On Services, results still show in place as before.
+  - [x] Build typed pickup entry, exact matching, and pending coverage through booking and My bookings (`AC-2`, `AC-3`, `AC-6`).
+    - Verified live and in tests: the Location step takes typed pickup text and shows the staff coverage note when it does not match. Submitting an unmatched pickup waits hidden from drivers, and My bookings shows the typed area with its pending label. Matched text keeps ordinary routing. Coverage in `server/tests/pickup-coverage.test.mjs` and the client booking suite.
+  - [x] Build staff coverage decisions, dispatch across areas after approval, and cancellation and refunds after decline (`AC-4`, `AC-5`, `AC-6`).
+    - Verified live and in tests: the admin queue filter finds pending pickups. Approve opens the booking to drivers across areas, a repeat returns the booking unchanged, and the opposite decision is refused. Decline cancels the booking and My bookings shows the declined label with its explanation.
+- [x] Verify it: `/check verify Type your pickup area`
+  - Verified at runtime on the live app: every acceptance criterion in spec 0017 exercised in the browser and through the public API, including the floating hero panel, typed pickup with draft retention, pending privacy, approve and decline outcomes, and the coverage switch in both states.
+- [x] Test it: `/test Type your pickup area`
+  - Suites green after this pass: client 107 of 107 and server 285 of 285. Coverage by criterion lives in `server/tests/pickup-coverage.test.mjs`, the booking page tests, the review tests, and the floating panel style pins.
+- [x] Review it (fresh model): `/check review Type your pickup area`
+  - Verdict Blocked with 3 blockers and 4 majors. See [2026-12-13-main.md](../../reviews/2026-12-13-main.md).
+
+Code in `client/src/components/ServiceSearch.jsx`, `client/src/styles.css`, `client/src/pages/BookPage.jsx`, `shared/pickup-area.mjs`, and `server/src/pickup-coverage.js`.
+
+### 22. Home hero search bar · done
+
+Turn the search bar in the home page hero section into a booking bar with three parts in order. Customers pick a service from a dropdown, search a location, and press Book Now to reach booking.
+
+**Done when** the home hero bar shows a service dropdown, a location search field, and a Book Now button in that order, and the dropdown opens with Driver Assist selected. Book Now opens the booking page for the chosen service.
+
+- [x] Design it (spec): [0018](../../specs/_root/0018-home-hero-search-bar.md)
+- [x] Build it: `/develop Home hero search bar`
+  - [x] Build the hero bar with the service dropdown, location field, and Book Now button in order, redirect to booking for the chosen service, and disable Book Now while services load or none are bookable (`AC-1`, `AC-2`, `AC-4`).
+  - [x] Carry an exactly matched location into booking through the existing area preset, and drop empty or unmatched location text (`AC-3`).
+  - [x] Retire the Home floating results panel and its dead hero styles, keep the Services search unchanged, and finish narrow screen stacking and keyboard access (`AC-5`, `AC-6`).
+- [x] Verify it: `/check verify Home hero search bar`
+  - Verified live in an isolated app (127.0.0.1:4422) and disposable database (`oma_verify22` on the test MySQL at 3399, dropped after): the bar runs Service, Location, Book now in one row wide and stacked full width at 375px with a 44px button. Empty, unmatched, and Enter submits all opened `/book?service=driver-assist`; mixed case text with extra spaces (`  bAnJaRa   HiLlS `) carried `area=1` into booking and the signed in draft held Banjara Hills on the Location step, while empty text reached that step with no area saved. The dropdown held Driver Assist only, typing on Home showed no results panel, Services kept its in place search results, and Tab ran service, location, button with visible outlines. Disabled Book now states rest on the component suite (6 of 6 rerun here), not a live forced failure. See [2026-12-13-verify-0018.md](../../reviews/2026-12-13-verify-0018.md).
+- [x] Test it: `/test Home hero search bar`
+  - Durable coverage in `client/src/components/HeroBookingBar.test.jsx` (11 tests) and the style pins in `client/src/buttonStyles.test.js`: Driver Assist default with bookable services only, first bookable fallback when Driver Assist is absent, redirect for the chosen service, exact area match carrying `area`, and no area param for empty, unmatched, several matching, or failed to load areas. Book Now disabled while loading, after a failed load, and with none bookable. Style pins cover the retired floating panel, narrow stacking, the 44px button, and focus outlines. Client suite passes 119 of 119 in 23 files.
+
+Code in `client/src/components/HeroBookingBar.jsx`, `client/src/pages/HomePage.jsx`, `client/src/i18n.js`, and `client/src/styles.css`, with coverage in `client/src/components/HeroBookingBar.test.jsx`.
+
+### 23. Pickup coverage by PIN code · in-progress
+
+Let admins manage area names and supported PIN codes in `/dashboard/admin/areas`. Use the confirmed pickup PIN code as the sole coverage match for new Driver Assist bookings. Area names remain useful labels for customers and staff.
+
+**Done when** you can add or update PIN codes for existing and new areas. Confirming a pickup fills its PIN code when the location lookup supplies one. At review and submission, a supported PIN code proceeds through normal booking and dispatch even if the detected area name differs. If the code is missing or unsupported, you can correct the pickup or request staff review when enabled. A request under review waits for staff approval before dispatch. Existing bookings and driver area assignments carry across the change.
+
+- [x] Design it (spec): [0019](../../specs/_root/0019-pickup-coverage-by-pin-code.md)
+- [x] Build it: `/develop Pickup coverage by PIN code`
+  - [x] Add area mappings and the admin editor (`AC-1`, `AC-6`).
+  - [x] Carry verified PIN codes through Location, booking check, and Review (`AC-2`, `AC-3`, `AC-4`).
+  - [x] Validate submission, recovery, and edits while preserving dispatch rules (`AC-3`, `AC-4`, `AC-5`, `AC-6`).
+- [ ] Verify it: `/check verify Pickup coverage by PIN code`
+- [ ] Test it: `/test Pickup coverage by PIN code`
+
+Code in `client/src/dashboards/admin/AreasPanel.jsx`, `client/src/pages/BookPage.jsx`, `server/src/pickup-postal.js`, `server/src/requests.js`, and `server/src/routes/customer.js`.
+
 ## Customer dashboard
 
 ### 15. Customer dashboard redesign · in-progress
@@ -207,6 +270,42 @@ Split the single customer dashboard into an overview with three redirect cards a
 - [ ] Test it: `/test Customer dashboard redesign`
 
 Code in `client/src/dashboards/CustomerDashboard.jsx`, `client/src/dashboards/customer/`, `client/src/dashboards/admin.css`, `client/src/auth/AuthContext.jsx`, `client/src/components/booking/useTripContacts.js`, `client/src/pages/DashboardPage.jsx`, `client/src/pages/BookPage.jsx`, `client/src/App.jsx`, `server/src/trip-contacts.js`, `server/src/routes/customer.js`, `server/sql/schema.sql`, and `server/scripts/setup.js`.
+
+### 6. Driver preference · done
+
+Let customers save drivers from their completed Driver Assist trips in the customer dashboard and give those drivers first chance at future bookings.
+
+**Done when** you can save multiple drivers from your booking history and optionally select one or more of them when you book. If you skip the choice or have no favorites, the request follows normal dispatch. Selected favorites get five minutes for trips starting in less than an hour and 30 minutes for trips starting at least an hour away. If all favorite offers are declined or the window expires without acceptance, any eligible driver can accept directly from Open jobs, including your favorites. The first acceptance puts the trip on that driver's schedule. You can review your choices before submitting, and dispatch can see the offer status.
+
+- [x] Design it (spec). [0016](../../specs/_root/0016-driver-preference.md)
+- [x] Build it with `/develop Driver preference`
+  - [x] Complete the customer journey from saving drivers to optional selection, review, and submission (`AC-1`, `AC-2`).
+  - [x] Send favorite offers, enforce the priority window, and show dispatch status (`AC-3`, `AC-5`, `AC-6`).
+  - [x] Release trips to Open jobs and verify that only the first eligible driver to accept gets the trip (`AC-4`, `AC-5`, `AC-6`).
+- [x] Verify it with `/check verify Driver preference`
+  - An isolated app (127.0.0.1:4416) and disposable MySQL database (`oma_verify16` on port 3399) passed 73 runtime checks across all six criteria: saving and removing two drivers from completed trips (other customer and unfinished trips refused), list and singular booking checks with keyed refusals, a pickup now window of five minutes, a scheduled trip 90 minutes away at thirty minutes, waiting and priority protections (hidden from Open jobs, claim and direct accept and manual assign all 409), release by final decline, expiry, and zero eligible recipients with direct acceptance by declining and silent favourites, one winner under concurrent accepts, dispatch views with state and deadline and release time and per driver outcomes, and restart recovery with no restarted window and no duplicate offers. The focused suite passes 11 of 11 and the client suite 94 of 94. Browser clicks were not used; the booking, history, offers, Open jobs, and dispatch paths ran through their APIs against the rebuilt client bundle. Dispatch start was verified by setting the booking to paid and running the sweep. Razorpay capture belongs to spec 0007.
+- [x] Test it with `/test Driver preference`
+  - Durable coverage: `server/tests/driver-preference.test.mjs` 20/20 on the isolated test MySQL (the original 11 plus AC-1 save rules for inactive and other-service drivers with duplicate and bad-id handling, AC-2 malformed ids, submission revalidation with deduplicated storage, inactive and unserved favourites at booking check, mixed decline and expiry opening the trip with the declined offer staying closed, concurrent priority accepts leaving one winner, a cancellation racing an acceptance never leaving two winners or a live offer, the online payment-start window clock at 61 and 59 minutes, and singular snapshot dispatch with sweep idempotence and the dispatch deadline view). Client coverage in `client/src/pages/BookPage.test.jsx` (multiple favourite selection, switching to On demand and back, unpicking, refresh remount, and Back then forward all keep valid picks), `client/src/components/booking/Review.test.jsx` (review names every pick, id fallback, no row on demand), and `client/src/dashboards/customer/CustomerBookingCard.test.jsx` (history card save flips to saved, consistent saved status across cards for one driver, no save on unfinished trips). Full suites: client 101/101; server 276/277, the one failure being the pre-existing spec 0013 trip contacts guest check, reproduced unchanged on clean HEAD `ec3b156` in a throwaway worktree.
+
+Code in `server/src/favorite-dispatch.js`, `server/src/driver-booking.js`, `server/src/requests.js`, `server/src/routes/customer.js`, `server/src/routes/employee.js`, `server/src/routes/admin.js`, `server/sql/schema.sql`, `server/scripts/setup.js`, `client/src/pages/BookPage.jsx`, `client/src/components/booking/DriverTripFields.jsx`, `client/src/dashboards/employee/OpenJobsPanel.jsx`, and `client/src/dashboards/admin/RequestsPanel.jsx`. Regression coverage in `server/tests/driver-preference.test.mjs` (20 tests: timing boundaries, state transitions, payment start, concurrent acceptance, save and selection edges, and race invariants) plus client tests in `BookPage.test.jsx`, `Review.test.jsx`, and `CustomerBookingCard.test.jsx`. Full server suite 276/277 on the isolated test MySQL; the one failure is the pre-existing spec 0013 trip contacts guest check, also failing on clean HEAD. Client suite 101/101 and the production build pass. Setup migration verified fresh, as an upgrade, and on rerun against an isolated database.
+
+#### Booking update · done
+
+Let you choose a favorite as part of a new Driver Assist booking started from **Book Now** in the main header. You can rate the driver from one to five stars after a completed trip. Giving five stars adds the driver to your booking choices automatically.
+
+**Done when** you can choose Driver Assist and open **Book your favorite driver** during booking. The scrollable popup shows each eligible driver you gave five stars on a completed Driver Assist trip, once per driver. Each driver row shows a circular user profile icon, the number of completed trips, the number of ratings, and the average rating shown out of five stars. You can confirm your choices and see them on Review, or cancel the popup and keep your booking details and any previous selection. If you skip the popup or have no eligible drivers, you can continue with on demand booking.
+
+- [x] Design the [booking update in spec 0016](../../specs/_root/0016-driver-preference.md#booking-picker-for-drivers-you-rated-five-stars).
+- [x] Build it with `/develop Driver preference`.
+  - [x] Use trip ratings to fill the picker and show the confirmed choices on Review (`Picker-1`, `Picker-2`, `Picker-3`).
+  - [x] Check selections when booking and preserve submitted choices during corrections (`Picker-2`, `Picker-3`, `Picker-4`).
+  - [x] Show the circular user profile icon beside the driver's completed trip count and rating details in the picker.
+- [x] Verify it with `/check verify Driver preference`.
+  - Verified live in an isolated app (127.0.0.1:4418) and disposable MySQL database (`oma_verify16b` on port 3399) with synthetic drivers. From the main header **Book now** into Driver Assist and the Location step, the picker opened after sign in and showed only the signed in customer's five star drivers, once each and newest first: Priya Nair (4.5 rating, (2), 3 trips completed) and Mohan Rao (4.7 rating, (3), 7 trips completed), each row with a 52px circular generic user icon, star row, and an accessible `Rated X out of 5` label. A four star only driver, an inactive driver, and another customer's driver were absent, and the other customer saw only their own five star driver. Confirming both showed their names on Location and on Review, and the choices survived Back, refresh, Cancel, and Escape with trip details intact. A forced load failure showed the error with Retry and Cancel, retry recovered the list, Use on demand cleared a selection, and an empty list and signed out booking still continued on demand. Booking check accepted valid list and singular selections and an other rider selection, and refused both forms together, stale, inactive, other customer, and guest selections with the keyed favourite error. Editing Priya Nair's rating down to four removed her and failed check, and restoring five brought both back. Submitting created REQ-00014 with snapshot favourites [9, 8] in priority dispatch with one pending priority offer per driver. Supporting suites: focused client tests 23/23 and the driver preference server suite pass within the full server run (274/277; the three failures sit outside the picker in scale analytics field edits and the known trip contacts guest check). Not exercised live: a long list scroll on a mobile viewport (the list computed style is scrollable), a five star rating from another service, and the browser other rider contact form completion (the other rider rule was proven through booking check).
+- [x] Test it with `/test Driver preference`.
+  - Durable coverage: `server/tests/driver-preference.test.mjs` 21/21 on the isolated test MySQL (20 existing plus a Picker-2 rating-edit test: one five edited below five still qualifies through another five, both edited below five removes the driver and refuses booking check with the keyed favourite error, a five from another service does not qualify, deactivating the driver removes them, and editing back to five restores eligibility; the added trips are cleaned up so later fixture tests keep their assumptions). Client coverage in `client/src/pages/BookPage.test.jsx` (18/18 in the file, 103/103 full client suite): one existing picker test plus Picker-3 tests for recovery after a failed load (error and Retry shown in the dialog, Retry loads the list, confirming applies the pick, and the typed pickup address survives) and for an empty list (explains itself, Cancel closes, trip details stay, booking continues on demand). Full server suite 275/278 on the isolated MySQL at `127.0.0.1:3399`; the three failures sit outside the picker (two AUD-040 scale analytics admin field edits returning 503 `driver_booking_unconfigured`, and the known spec 0013 trip contacts guest `areaId` check), the same set as the 274/277 live verification run before the new test. Keyboard and Escape behavior was checked live. Long list scrolling on mobile and completion of the other rider contact form in the browser remain unverified.
+
+Closure verification passed in headless Chromium at a 390 px mobile viewport against an isolated app and database. The list held eight eligible drivers, scrolled to its last row, and kept the selected driver through Review. The customer saved another rider using the name, mobile number, and city fields, and Review showed the saved rider and selected driver. The server test for ratings from another service passed. The analytics tests now explicitly use legacy booking settings, and the trip contacts tests check area validation in structured mode and confirm that legacy mode leaves it optional. The affected suites passed 16 of 16, the full server suite passed 278 of 278, and the client suite passed 103 of 103. The production build passed.
 
 ## Employee dashboard
 
@@ -245,9 +344,47 @@ Assign each employee one service type so they receive offers only for that type.
 
 Code in `client/src/dashboards/admin/EmployeesPanel.jsx`, `server/src/routes/admin.js`, `server/src/routes/employee.js`, `server/src/requests.js`, `server/sql/schema.sql`, and `server/scripts/setup.js`.
 
+## Employee hiring
+
+### 19. Employee job applications · done
+
+Give applicants a way to apply from the employee sign in tab, which currently says Driver. Give admins control over which jobs are open and what each application asks for.
+
+**Done when** the employee tab shows a small “Create an account” link below the sign in form. It opens a separate page that asks you to choose an open job first, then shows that job’s fields and document uploads. A successful submission displays “Your application is waiting.” Admins can add, edit, open, and close jobs, and can add, edit, reorder, or remove fields and upload requests, choose field types and choices, and mark items required or optional. Admins can review submitted answers and privately access their documents. Later form edits preserve what earlier applicants submitted. The editable Driver Assist demo job asks for name, phone, email, driving experience, and a driving licence upload.
+
+- [x] Design it (spec). [0014](../../specs/_root/0014-employee-job-applications.md)
+- [x] Build it with `/develop Employee job applications`
+  - [x] Add hiring records, the editable demo job, the admin form editor, and the job chooser (`AC-1`, `AC-2`, `AC-3`, `AC-6`).
+  - [x] Build contact verification, application submission, review, and private document downloads (`AC-1`, `AC-3`, `AC-4`).
+  - [x] Connect approval to account activation, email delivery, and password recovery by mobile or email (`AC-4`, `AC-5`).
+  - [x] Apply the hiring data retention rules and document backup expiry and restore handling (`AC-7`).
+- [x] Verify it with `/check verify Employee job applications`
+- [x] Test it with `/test Employee job applications`
+
+Code in `shared/hiring.mjs`, `server/sql/schema.sql`, `server/scripts/setup.js`, `server/scripts/retention-sweep.js`, `server/scripts/release-check.js`, `server/src/hiring.js`, `server/src/retention.js`, `server/src/notifications.js`, `server/src/middleware.js`, `server/src/routes/hiring.js`, `server/src/routes/adminHiring.js`, `server/src/routes/auth.js`, `server/src/app.js`, `client/src/pages/LoginPage.jsx`, `client/src/pages/ApplyPage.jsx`, `client/src/dashboards/admin/HiringPanel.jsx`, `client/src/dashboards/AdminDashboard.jsx`, and `docs/operations/runbook.md`.
+
+### 20. Simplify Driver sign in · done
+
+Let drivers sign in without first choosing which kind of account detail to enter.
+
+**Done when** the Driver tab has one **Email or mobile number** field and a separate **Password** field. Each login contact identifies one Driver account, driver names can repeat, admins can set login contacts, and local demo drivers can sign in with their seeded mobile numbers.
+
+- [x] Design it (spec). [0015](../../specs/_root/0015-simplify-driver-sign-in.md)
+- [x] Build it with `/develop Simplify Driver sign in`
+  - [x] Let drivers sign in with email or mobile and cover role boundaries and existing API callers (`AC-1`, `AC-2`, `AC-3`, `AC-6`).
+  - [x] Let admins set login contacts for new and existing drivers (`AC-2`, `AC-5`).
+  - [x] Update local demo accounts and form defaults, then run both test suites (`AC-4`, `AC-6`).
+  - New suite [driver-sign-in.test.mjs](../../../server/tests/driver-sign-in.test.mjs) passes 18/18 (sign in shapes, role boundaries, provisioning, demo rerun). Full server suite 255/256 and client suite 94/94; the one server failure (trip contacts guest area check) also fails on clean HEAD. Production build passes. Local demo setup filled `9000011111`/`9000022222`/`9000033333` on the development database with passwords preserved.
+- [x] Verify it with `/check verify Simplify Driver sign in`
+  - Verified against an isolated app (127.0.0.1:4415, demo prefill build) and fresh test database on the 3399 MySQL: browser Driver tab (one Email or mobile number field, no method choice, 9000011111 prefill, sign in to the driver dashboard), Customer and Admin tab labels unchanged, booking popup reached through the planner with its customer form unchanged, recovery channel choice intact, and admin Drivers create (duplicate contact field error, then valid create) and edit (new login email signs in, old one does not). Direct API checks covered email and mobile formats, username and display name rejection, cross role generic 401s, the deactivated driver 403, explicit sign in shapes, admin provisioning rollbacks, profile editing, end to end password recovery through the local outbox, fresh demo sign ins, and setup rerun preservation with the held number conflict reported. Suites: driver-sign-in 18/18, client 94/94, full server 255/256 with the known trip contacts guest failure kept distinct.
+- [x] Test it with `/test Simplify Driver sign in`
+  - Added the simultaneous duplicate login contact race to [driver-sign-in.test.mjs](../../../server/tests/driver-sign-in.test.mjs) (one 201, one 400 `loginMobile` field error, exactly one persisted account carrying the winner's services, winner signs in untyped) and required-field assertions to the client login test. Driver sign-in suite 19/19 and client suite 94/94 pass; full server suite 256/257, with the one failure being the pre-existing spec 0013 trip contacts guest check that also fails on clean HEAD.
+
+Code in `client/src/pages/LoginPage.jsx`, `client/src/auth/demoAccounts.js`, `client/src/i18n.js`, `client/src/dashboards/admin/EmployeesPanel.jsx`, `server/src/routes/auth.js`, `server/src/routes/admin.js`, `server/scripts/setup.js`, and `server/tests/driver-sign-in.test.mjs`.
+
 ## Earlier work
 
-Use the tested pieces that fit the next release. Review the earlier rollout requirements for distance rates, map pickup, and favorite drivers against the new booking brief before taking them up again.
+Use the tested pieces that fit the next release. Review the earlier rollout requirements for distance rates and map pickup against the new booking brief before taking them up again.
 
 ### 3. Driver Assist booking settings · in-progress
 
@@ -309,17 +446,9 @@ Spec [0003](../../specs/_root/0003-map-pickup.md)
 
 Code area: `client/src/components/booking/PickupPicker.jsx`, `client/src/components/booking/PickupMap.jsx`, and `server/src/routes/pickup.js`.
 
-### 6. Driver preference · planned · needs a decision
-
-Offer an on demand driver or a favorite driver on the same location step. Carry the choice into review and dispatch.
-
-**Done when:** you can choose On demand driver or Select your favorite driver, signed in customers can select an eligible favorite, and the request records the preference. The flow explains what happens when you have no favorites or your selected driver is unavailable, and dispatch can see the selection and its status.
-
-- [ ] Design it (spec): `/architect Driver preference`
-
 ## Decisions for the earlier specs
 
-Define what counts as Mini Outstation or Outstation, which trip choices affect pricing or coverage, and what pickup now promises about timing. Decide how customers get favorites, what dispatch does when a favorite is unavailable, and how configuration changes affect drafts already in progress.
+Define what counts as Mini Outstation or Outstation, which trip choices affect pricing or coverage, and what pickup now promises about timing. Decide how configuration changes affect drafts already in progress.
 
 ## Legend
 

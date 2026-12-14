@@ -57,7 +57,13 @@ export function validateDriverTrip(input, choices, booker, phone, errors, now = 
     'Enter a landmark of 1 to 255 characters.'
   );
   if (pickupLandmark !== undefined) trip.pickupLandmark = pickupLandmark;
-  trip.destination = text('destination', input?.destination, 500, 'a destination');
+  if (choices.tripType?.id === 'one_way') {
+    trip.destination = text('destination', input?.destination, 500, 'a destination');
+  } else {
+    // Older bookings can still carry a destination when they are edited.
+    const destination = optionalText('destination', input?.destination, 500, 'Enter a destination of 1 to 500 characters.');
+    if (destination !== undefined) trip.destination = destination;
+  }
 
   // Optional approximate distance (AUD-027): a display-only estimate aid,
   // snapshotted with the trip. The charged distance is always the actual.

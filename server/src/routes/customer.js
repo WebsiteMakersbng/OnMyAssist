@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { payloadDigest, sqlUtcDate, utcDate } from '../checkout-terms.js';
 import { Router } from 'express';
 import { query } from '../db.js';
-import { DRIVER_ASSIST_SLUG } from '../driver-booking.js';
+import { DRIVER_ASSIST_SLUG, favoriteIdsFromSnapshot } from '../driver-booking.js';
+import {
+  hasFavoriteDispatchColumns, notifyFavoriteOffers, startFavoriteDispatchTx
+} from '../favorite-dispatch.js';
 import { requireRole } from '../middleware.js';
 import { checkBooking, inTransaction, loadRequest, loadRequests, parseRequestPage, PAGE_MAX_LIMIT, requestCursor, requestReference, utcDateTime } from '../requests.js';
 import { mountCustomerPayments } from './payments.js';
@@ -16,6 +19,9 @@ import { hasRequestLocationsTable, LOCATION_SHARING_STATUSES, locationFromRow } 
 import { fileRequestIssue } from '../request-issues.js';
 import { serviceFromRow } from '../services.js';
 import { listTripContacts, removeTripContact, saveTripContact, updateTripContact } from '../trip-contacts.js';
+import { bookingFavourites } from '../booking-favourites.js';
+import { hasPickupCoverageColumns } from '../pickup-coverage.js';
+import { hasPostalSchema, pinCodeCoverageEnabled } from '../pickup-postal.js';
 
 // Customers see the employee's name and phone only once the job is accepted.
 function forCustomer(request) {
@@ -515,6 +521,10 @@ customerRouter.get('/requests/:id/rebook-snapshot', async (req, res, next) => {
         serviceSlug: service?.slug ?? null,
         serviceName: row.service_name,
         areaId: row.area_id,
+        pickupAreaText: row.pickup_area_text ?? null,
+        pickupPostalCode: row.pickup_postal_code ?? null,
+        pickupCoverageMode: snapshot.pickupCoverageMode ?? null,
+        pickupCoverageState: row.pickup_coverage_state ?? null,
         quantity: storedQuote?.quantity ?? null,
         answers,
         driverBooking: snapshot.trip || snapshot.choices ? {
@@ -522,6 +532,7 @@ customerRouter.get('/requests/:id/rebook-snapshot', async (req, res, next) => {
           trip: snapshot.trip ?? {},
           pickupPin: snapshot.pickupPin ?? null,
           favoriteEmployeeId: snapshot.favoriteEmployeeId ?? null,
+          favoriteEmployeeIds: favoriteIdsFromSnapshot(snapshot),
           vehicle: {
             carTypeId: snapshot.vehicle?.carType?.id ?? null,
             carTypeLabel: snapshot.vehicle?.carType?.label ?? null,
@@ -616,6 +627,18 @@ customerRouter.put('/requests/:id/rating', async (req, res, next) => {
   }
 });
 
+customerRouter.get('/booking-favourites', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    return res.json({ favourites: await bookingFavourites(req.user.id) });
+  } catch (error) {
+    if (error.code === 'ER_NO_SUCH_TABLE' || error.errno === 1146) {
+      return res.status(503).json({ error: 'Favourite drivers are currently unavailable.' });
+    }
+    return next(error);
+  }
+});
+
 // Favourite drivers (AUD-045). A driver can be saved only after a
 // completed trip for this customer; booking-time eligibility (active,
 // serving the service) is re-checked in checkBooking.
@@ -654,8 +677,9 @@ customerRouter.post('/favourites', async (req, res, next) => {
       `SELECT u.id, u.display_name FROM users u
        WHERE u.id = ? AND u.role = 'employee' AND u.is_active = 1
          AND EXISTS (SELECT 1 FROM service_requests r
+                     JOIN services s ON s.id = r.service_id AND s.slug = ?
                      WHERE r.customer_id = ? AND r.assigned_employee_id = u.id AND r.status = 'completed')`,
-      [employeeId, req.user.id]
+      [employeeId, DRIVER_ASSIST_SLUG, req.user.id]
     );
     if (!driver) {
       return res.status(400).json({
@@ -824,37 +848,75 @@ customerRouter.post('/requests', accountGuard(false), async (req, res, next) => 
 
   try {
     let outcome;
+    let favoriteStart = null;
+    const favCols = await hasFavoriteDispatchColumns();
+    const coverageCols = await hasPickupCoverageColumns();
+    const postalCols = await hasPostalSchema();
+    // PIN mode (spec 0019): repeatable read holds the mapped code (or
+    // its index gap) until the insert commits. The existing-UUID
+    // lookup still runs first inside the transaction, so an exact
+    // retry recovers the saved booking before any receipt, readiness,
+    // or mapping validation.
+    const pinTx = pinCodeCoverageEnabled();
     try {
       outcome = await inTransaction(async (db) => {
         const existing = await existingSubmission(db);
         if (existing) return { existing };
-        const { failure, service, values, quote, areaId, driverBookingSnapshot, checkout, paymentMethod } =
+        const { failure, service, values, quote, areaId, driverBookingSnapshot, checkout, paymentMethod, pickupAreaText, pickupCoverageState, pickupPostalCode, pinMode } =
           await checkBooking(payload, { db, booker: req.user });
         if (failure) return { failure };
-        if (checkout && !uuid) return { failure: { status: 400, body: {
+        if ((checkout || pinMode) && !uuid) return { failure: { status: 400, body: {
           error: 'A valid booking submission ID is required.'
         } } };
 
         const online = paymentMethod === 'online';
         const scheduled = online && driverBookingSnapshot.trip.scheduleAt;
+        // Only pending typed exceptions store the typed text (spec
+        // 0017); PIN mode bookings always store null text (spec 0019).
+        const storedPickupText = pinMode ? null
+          : pickupCoverageState === 'pending' ? pickupAreaText : null;
         const [result] = await db.execute(
           `INSERT INTO service_requests
-            (service_id, customer_id, service_name, price_amount, duration_minutes, quote, answers, area_id,
+            (service_id, customer_id, service_name, price_amount, duration_minutes, quote, answers, area_id${coverageCols ? ', pickup_area_text, pickup_coverage_state' : ''}${postalCols ? ', pickup_postal_code' : ''},
              driver_booking_snapshot, submission_uuid, submission_digest, payment_method, payment_status,
              payment_deadline, provider_receipt, next_payment_check_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?${coverageCols ? ', ?, ?' : ''}${postalCols ? ', ?' : ''}, ?, ?, ?, ?, ?,
              IF(?, COALESCE(?, UTC_TIMESTAMP(6) + INTERVAL 30 MINUTE), NULL), ?,
              IF(?, UTC_TIMESTAMP(6) + INTERVAL 1 MINUTE, NULL))`,
           [
             service.id, owner, service.name, quote.priceAmount, quote.durationMinutes,
-            JSON.stringify(quote), JSON.stringify(values), areaId, JSON.stringify(driverBookingSnapshot),
-            checkout ? uuid : null, checkout ? digest : null, paymentMethod ?? null,
+            JSON.stringify(quote), JSON.stringify(values), areaId,
+            ...(coverageCols ? [storedPickupText, pickupCoverageState ?? null] : []),
+            ...(postalCols ? [pinMode ? pickupPostalCode : null] : []),
+            JSON.stringify(driverBookingSnapshot),
+            checkout || pinMode ? uuid : null, checkout || pinMode ? digest : null, paymentMethod ?? null,
             online ? 'online_pending' : checkout ? 'offline_due' : null,
             online, scheduled ? sqlUtcDate(scheduled) : null, online ? randomUUID() : null, online
           ]
         );
+        // Favourite bookings enter dispatch hidden (spec 0016): the
+        // waiting phase is set with the row, and a dispatchable
+        // booking starts its priority window in this transaction.
+        // Online bookings stay waiting until payment verifies.
+        if (favCols && favoriteIdsFromSnapshot(driverBookingSnapshot).length) {
+          await db.execute(
+            `UPDATE service_requests SET favorite_dispatch_state = 'waiting' WHERE id = ?`,
+            [result.insertId]
+          );
+          favoriteStart = await startFavoriteDispatchTx(db, {
+            id: result.insertId,
+            status: 'new',
+            assigned_employee_id: null,
+            service_id: service.id,
+            area_id: areaId,
+            payment_method: paymentMethod ?? null,
+            payment_status: online ? 'online_pending' : checkout ? 'offline_due' : null,
+            driver_booking_snapshot: JSON.stringify(driverBookingSnapshot),
+            favorite_dispatch_state: 'waiting'
+          });
+        }
         return { requestId: result.insertId };
-      });
+      }, { repeatableRead: pinTx, deadlockRetries: pinTx ? 1 : 0 });
     } catch (error) {
       if (!uuid || !['ER_DUP_ENTRY', 'ER_LOCK_DEADLOCK'].includes(error.code)) throw error;
       const existing = await existingSubmission();
@@ -869,6 +931,9 @@ customerRouter.post('/requests', accountGuard(false), async (req, res, next) => 
       return res.status(outcome.failure.status).json(outcome.failure.body);
     }
     const created = await customerView(outcome.requestId);
+    if (favoriteStart?.recipients?.length) {
+      await notifyFavoriteOffers(outcome.requestId, favoriteStart.recipients);
+    }
     // Outbox hooks run after the booking transaction has committed; a
     // notification failure must never fail the booking (AUD-004).
     try {

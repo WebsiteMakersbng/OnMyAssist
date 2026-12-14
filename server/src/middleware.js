@@ -112,6 +112,26 @@ export function requireAdminRole(...roles) {
   };
 }
 
+// Explicit super-admin gate for both reads and writes (spec 0014):
+// readonly, dispatch, and finance admins are all refused, including GETs.
+export function requireSuperAdmin() {
+  return async (req, res, next) => {
+    try {
+      const user = req.user?.role === 'admin'
+        ? req.user
+        : await userForToken(tokenFrom(req));
+      if (!user) return res.status(401).json({ error: 'Sign in again.' });
+      if (user.role !== 'admin' || effectiveAdminRole(user) !== 'super') {
+        return res.status(403).json({ error: 'You do not have access to this.' });
+      }
+      req.user = user;
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
 // Rejects the request unless the bearer token belongs to a user with the given role.
 export function requireRole(role) {
   return async (req, res, next) => {

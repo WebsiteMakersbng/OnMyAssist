@@ -186,18 +186,22 @@ export default function EmployeeAvailability({
           {services.map((service) => (
             <li key={service.id} className="availability-row">
               <strong>{service.name}</strong>
-              <span className={`badge badge--${service.isActive && service.isOnline ? 'confirmed' : 'inactive'}`} role="status">
-                {!service.isActive ? t('avail.inactive') : service.isOnline ? t('avail.online') : t('avail.offline')}
-              </span>
+              {!service.isActive && (
+                <span className="badge badge--inactive" role="status">
+                  {t('avail.inactive')}
+                </span>
+              )}
               {service.isActive && (
                 <button
                   type="button"
-                  className={`btn btn--small${service.isOnline ? ' btn--ghost' : ''}`}
+                  className="availability-toggle"
+                  data-online={service.isOnline || undefined}
+                  aria-pressed={service.isOnline}
                   aria-label={`Go ${service.isOnline ? t('avail.offlineWord') : t('avail.onlineWord')} for ${service.name}`}
                   disabled={savingId != null}
                   onClick={() => onToggle(service.id, !service.isOnline)}
                 >
-                  {savingId === service.id ? t('avail.saving') : service.isOnline ? t('avail.goOffline') : t('avail.goOnline')}
+                  {savingId === service.id ? t('avail.saving') : service.isOnline ? t('avail.online') : t('avail.offline')}
                 </button>
               )}
             </li>

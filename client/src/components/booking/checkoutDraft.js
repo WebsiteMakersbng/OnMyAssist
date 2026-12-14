@@ -32,8 +32,8 @@ export async function submitSavedBooking(pending, token) {
     window.sessionStorage.removeItem(KEY);
     return result;
   } catch (error) {
-    const definitive = [400, 404, 409, 413, 422].includes(error.status) &&
-      error.code !== 'booking_submission_conflict';
+    const definitive = error.code === 'pickup_pin_coverage_not_ready' ||
+      ([400, 404, 409, 413, 422].includes(error.status) && error.code !== 'booking_submission_conflict');
     if (definitive) {
       window.sessionStorage.removeItem(KEY);
       error.bookingRejected = true;

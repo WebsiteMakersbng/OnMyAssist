@@ -2,7 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { Router } from 'express';
 import {
   SESSION_COOKIE_NAME, SESSION_TTL_MS, bumpSessionVersion, createSession, destroySession,
-  hashPassword, hashToken, hasUsersColumn, randomToken, sqlDateTime, verifyPassword
+  hashPassword, hashToken, hasUsersColumn, purgeUserSessions, randomToken, sqlDateTime, verifyPassword
 } from '../auth.js';
 import { config } from '../config.js';
 import {
@@ -18,10 +18,12 @@ import {
 } from '../notifications.js';
 import { DUMMY_PASSWORD_HASH, isCommonPassword } from '../password-policy.js';
 import { tokenFrom, userForToken } from '../middleware.js';
+import { inTransaction } from '../requests.js';
 
 export const authRouter = Router();
 
 const ROLES = ['customer', 'employee', 'admin'];
+const IDENTIFIER_TYPES = ['username', 'mobile', 'email'];
 const IDENTIFIER_MAX_LENGTH = 190;
 const USERNAME_ATTEMPTS = 5;
 const MOBILE_USERNAME = '^[0-9+\\-\\s()]{7,20}$';
@@ -134,8 +136,40 @@ function duplicateField(error) {
   return null;
 }
 
-async function findLoginRecord({ role, identifier, username }) {
+async function findLoginRecord({ role, identifier, identifierType, username }) {
   if (identifier) {
+    if (role === 'employee') {
+      if (identifierType === 'email') {
+        const email = normalizeLoginEmail(identifier);
+        if (!email) return null;
+        const rows = await query("SELECT * FROM users WHERE role = 'employee' AND login_email = ?", [email]);
+        return rows[0];
+      }
+      if (identifierType === 'mobile') {
+        const mobile = indianMobileDigits(identifier) || (normalizeLoginMobile(identifier) ? phoneDigits(identifier) : '');
+        if (!mobile) return null;
+        const rows = await query("SELECT * FROM users WHERE role = 'employee' AND login_mobile = ?", [mobile]);
+        return rows[0];
+      }
+      if (identifierType === 'username') {
+        const rows = await query('SELECT * FROM users WHERE username = ?', [identifier]);
+        return rows[0];
+      }
+      // Untyped Driver sign-in resolves login contacts only (spec 0015):
+      // never a staff username or display name, so a matching username on
+      // another account cannot shadow the contact.
+      const email = normalizeLoginEmail(identifier);
+      if (email) {
+        const rows = await query("SELECT * FROM users WHERE role = 'employee' AND login_email = ?", [email]);
+        return rows[0];
+      }
+      const mobile = indianMobileDigits(identifier);
+      if (mobile) {
+        const rows = await query("SELECT * FROM users WHERE role = 'employee' AND login_mobile = ?", [mobile]);
+        return rows[0];
+      }
+      return null;
+    }
     // A username still wins, exactly as before, with no fallback to a login key.
     const rows = await query('SELECT * FROM users WHERE username = ?', [identifier]);
     if (rows[0]) return rows[0];
@@ -176,20 +210,26 @@ export function setPasswordResetDeliveryHook(hook) {
   passwordResetHook = hook;
 }
 
-export async function deliverPasswordReset(user, token) {
-  if (passwordResetHook) return passwordResetHook(user, token);
+export async function deliverPasswordReset(user, token, { channel = 'email', destination } = {}) {
+  const targetChannel = channel === 'sms' ? 'sms' : 'email';
+  const targetDest = destination
+    || (targetChannel === 'sms' ? (user.login_mobile || user.phone || undefined) : (user.email || user.login_email || undefined));
+  if (passwordResetHook) return passwordResetHook(user, token, { channel: targetChannel, destination: targetDest });
   try {
     await enqueueNotification({
-      userId: user.id, type: 'password_reset', channel: 'email',
-      destination: user.email || user.login_email || undefined,
+      userId: user.id, type: 'password_reset', channel: targetChannel,
+      destination: targetDest,
       data: { token, username: user.username }
     });
   } catch {
     // enqueueNotification never throws; this guard keeps the hook total.
   }
-  if (!process.env.NOTIFY_WEBHOOK_URL && !process.env.PASSWORD_RESET_WEBHOOK_URL && !process.env.SMTP_HOST) {
+  const hasProvider = process.env.NOTIFY_WEBHOOK_URL || (targetChannel === 'sms'
+    ? process.env.PHONE_OTP_WEBHOOK_URL || process.env.PASSWORD_RESET_WEBHOOK_URL
+    : process.env.PASSWORD_RESET_WEBHOOK_URL || process.env.SMTP_HOST);
+  if (!hasProvider) {
     if (config.env !== 'production') {
-      console.log(`[password-reset] user=${user.username} token=${token} (dev delivery; configure NOTIFY_WEBHOOK_URL or SMTP_HOST)`);
+      console.log(`[password-reset] user=${user.username} channel=${targetChannel} token=${token} (dev delivery; configure NOTIFY_WEBHOOK_URL or SMTP_HOST)`);
     } else {
       console.error('Password reset requested but no delivery provider is configured.');
     }
@@ -244,10 +284,31 @@ async function findResetAccount(identifier) {
   return null;
 }
 
+async function findEmployeeResetTarget(identifier, identifierType) {
+  if (identifierType === 'mobile') {
+    const mobile = indianMobileDigits(identifier);
+    if (!mobile) return null;
+    const rows = await query("SELECT * FROM users WHERE role = 'employee' AND login_mobile = ? LIMIT 1", [mobile]);
+    if (!rows[0] || !rows[0].login_mobile) return null;
+    return { user: rows[0], channel: 'sms', destination: rows[0].login_mobile };
+  }
+  if (identifierType === 'email') {
+    const email = normalizeLoginEmail(identifier);
+    if (!email) return null;
+    const rows = await query("SELECT * FROM users WHERE role = 'employee' AND login_email = ? LIMIT 1", [email]);
+    if (!rows[0] || !rows[0].login_email) return null;
+    return { user: rows[0], channel: 'email', destination: rows[0].login_email };
+  }
+  const rows = await query("SELECT * FROM users WHERE role = 'employee' AND username = ? LIMIT 1", [identifier]);
+  if (!rows[0]) return null;
+  return { user: rows[0], channel: 'email', destination: rows[0].email || rows[0].login_email || undefined };
+}
+
 authRouter.post('/login', loginAttempts, loginFailedKey, loginFailedIp, async (req, res, next) => {
   const body = req.body || {};
   const role = String(body.role || '').trim();
   const identifier = body.identifier == null ? '' : String(body.identifier).trim();
+  const identifierType = body.identifierType == null ? undefined : String(body.identifierType).trim();
   const username = body.username == null ? '' : String(body.username).trim();
   const password = String(body.password || '');
 
@@ -255,9 +316,16 @@ authRouter.post('/login', loginAttempts, loginFailedKey, loginFailedIp, async (r
   if (!ROLES.includes(role)) errors.role = 'Choose a role';
   if (body.identifier !== undefined && body.username !== undefined) errors.identifier = 'Send one sign in value';
   if (body.identifier !== undefined) {
-    if (!identifier) errors.identifier = 'Enter your mobile, email, or username';
+    if (!identifier) errors.identifier = role === 'employee' && identifierType === 'username'
+      ? 'Enter your username'
+      : role === 'employee' && identifierType === undefined
+        ? 'Enter your email or mobile number'
+        : 'Enter your mobile, email, or username';
     else if (identifier.length > IDENTIFIER_MAX_LENGTH) errors.identifier = 'That sign in value is too long';
-    else if (role !== 'customer') errors.identifier = 'Sign in with your username';
+    else if (role !== 'customer' && role !== 'employee') errors.identifier = 'Sign in with your username';
+    else if (role === 'employee' && identifierType !== undefined && !IDENTIFIER_TYPES.includes(identifierType)) {
+      errors.identifierType = 'Choose username, mobile, or email';
+    }
   } else if (!username) errors.username = 'Enter your username';
   else if (username.length > 64) errors.username = 'That username is too long';
   if (!password) errors.password = 'Enter your password';
@@ -268,7 +336,7 @@ authRouter.post('/login', loginAttempts, loginFailedKey, loginFailedIp, async (r
   }
 
   try {
-    const record = await findLoginRecord({ role, identifier, username });
+    const record = await findLoginRecord({ role, identifier, identifierType, username });
 
     if (!record) {
       // Constant work on a miss, so timing cannot reveal unknown identifiers.
@@ -279,12 +347,14 @@ authRouter.post('/login', loginAttempts, loginFailedKey, loginFailedIp, async (r
       return invalidSignIn(res);
     }
 
-    if (!record.is_active) {
-      return res.status(403).json({ error: 'This account is switched off. Contact the office.' });
-    }
-
+    // Role guard before account status (spec 0015 AC-3): credentials from
+    // another role always get the generic 401, never the 403 office message.
     if (record.role !== role) {
       return invalidSignIn(res);
+    }
+
+    if (!record.is_active) {
+      return res.status(403).json({ error: 'This account is switched off. Contact the office.' });
     }
 
     const token = await createSession(record.id, record.session_version ?? 1);
@@ -570,17 +640,32 @@ authRouter.post('/change-password', accountAttempts, async (req, res, next) => {
 
 authRouter.post('/forgot-password', forgotAttempts, async (req, res, next) => {
   try {
-    const identifier = typeof req.body?.identifier === 'string' ? req.body.identifier.trim() : '';
-    const user = identifier ? await findResetAccount(identifier) : null;
-    if (user && user.is_active) {
+    const body = req.body || {};
+    const identifier = typeof body.identifier === 'string' ? body.identifier.trim() : '';
+    const role = body.role == null ? '' : String(body.role).trim();
+    const identifierType = body.identifierType == null ? '' : String(body.identifierType).trim();
+
+    let target = null;
+    if (identifier) {
+      if (role === 'employee') {
+        if (!identifierType || IDENTIFIER_TYPES.includes(identifierType)) {
+          target = await findEmployeeResetTarget(identifier, identifierType || 'username');
+        }
+      } else {
+        const user = await findResetAccount(identifier);
+        if (user) target = { user, channel: 'email', destination: user.email || user.login_email || undefined };
+      }
+    }
+
+    if (target?.user && target.user.is_active) {
       const token = randomToken();
       const now = new Date();
-      await query('DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL', [user.id]);
+      await query('DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL', [target.user.id]);
       await query(
         'INSERT INTO password_resets (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)',
-        [user.id, hashToken(token), sqlDateTime(new Date(now.getTime() + RESET_TTL_MS)), sqlDateTime(now)]
+        [target.user.id, hashToken(token), sqlDateTime(new Date(now.getTime() + RESET_TTL_MS)), sqlDateTime(now)]
       );
-      await deliverPasswordReset(user, token);
+      await deliverPasswordReset(target.user, token, { channel: target.channel, destination: target.destination });
     }
     // One generic answer whether or not the account exists (AUD-007).
     return res.json({ ok: true, message: FORGOT_MESSAGE });
@@ -606,17 +691,27 @@ authRouter.post('/reset-password', resetAttempts, async (req, res, next) => {
     const reset = rows[0];
     if (!reset) return res.status(400).json({ error: RESET_INVALID });
 
-    const used = await query(
-      'UPDATE password_resets SET used_at = ? WHERE id = ? AND used_at IS NULL',
-      [sqlDateTime(), reset.id]
-    );
-    if (!used.affectedRows) return res.status(400).json({ error: RESET_INVALID });
+    const [passwordHash, hasForcedChange, hasSessionVersion] = await Promise.all([
+      hashPassword(body.newPassword),
+      hasUsersColumn('must_change_password').catch(() => false),
+      hasUsersColumn('session_version').catch(() => false)
+    ]);
+    const changed = await inTransaction(async (db) => {
+      const now = sqlDateTime();
+      const [used] = await db.execute(
+        'UPDATE password_resets SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?',
+        [now, reset.id, now]
+      );
+      if (!used.affectedRows) return false;
 
-    await query('UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(body.newPassword), reset.user_id]);
-    if (await hasUsersColumn('must_change_password').catch(() => false)) {
-      await query('UPDATE users SET must_change_password = 0 WHERE id = ?', [reset.user_id]);
-    }
-    await bumpSessionVersion(reset.user_id);
+      const updates = ['password_hash = ?'];
+      if (hasForcedChange) updates.push('must_change_password = 0');
+      if (hasSessionVersion) updates.push('session_version = session_version + 1');
+      await db.execute(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`, [passwordHash, reset.user_id]);
+      return true;
+    });
+    if (!changed) return res.status(400).json({ error: RESET_INVALID });
+    await purgeUserSessions(reset.user_id);
     return res.json({ ok: true });
   } catch (error) {
     return next(error);

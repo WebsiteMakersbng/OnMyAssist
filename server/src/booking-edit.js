@@ -9,7 +9,7 @@
 // transaction (and any extra status guard, e.g. the customer route's
 // pre-assignment rule) and the audit/notification side effects.
 import { HOURLY_PRICING } from './checkout-terms.js';
-import { driverBookingMode, driverBookingSettingsFromRow } from './driver-booking.js';
+import { driverBookingMode, driverBookingSettingsFromRow, favoriteIdsFromSnapshot } from './driver-booking.js';
 import { checkBooking } from './requests.js';
 import { serviceFromRow } from './services.js';
 
@@ -107,6 +107,18 @@ export async function applyBookingFieldEdit(db, request, body) {
     }
     scheduleParts = istParts(body.scheduleAt);
   }
+  // Pickup time is frozen while favourite drivers hold the priority
+  // window (spec 0016), so pending offers keep their terms.
+  if (request.favorite_dispatch_state === 'priority' && scheduleParts) {
+    const changed = !storedSchedule
+      || storedSchedule.date !== scheduleParts.date || storedSchedule.time !== scheduleParts.time;
+    if (changed) {
+      return {
+        status: 409,
+        error: 'The pickup time cannot be changed while favourite drivers have first chance at this trip.'
+      };
+    }
+  }
   if (structured && scheduleParts && snapshot.choices?.timing?.id !== 'schedule') {
     return {
       status: 400,
@@ -156,6 +168,10 @@ export async function applyBookingFieldEdit(db, request, body) {
   }
   if (convertToContact && !structured) answers.contact_phone = riderPhone;
 
+  // Spec 0019: a PIN-mode booking keeps its saved routing through
+  // edits. The locked row plus snapshot mode form the internal edit
+  // context; the validator performs no new receipt or catalog match.
+  const postalMode = snapshot.pickupCoverageMode === 'postal_code' || request.pickup_postal_code != null;
   const checkBody = {
     serviceId: request.service_id,
     answers,
@@ -167,14 +183,28 @@ export async function applyBookingFieldEdit(db, request, body) {
       transmissionId: snapshot.vehicle?.transmission?.id
     },
     ...(quantityValue !== undefined && { quantity: quantityValue }),
-    ...(service.checkout && { pricingVersion: HOURLY_PRICING })
+    ...(service.checkout && { pricingVersion: HOURLY_PRICING }),
+    // Spec 0017: an exception booking keeps its typed pickup through
+    // edits; the stored decision column carries the review outcome.
+    ...(structured && !postalMode && request.pickup_area_text && request.pickup_coverage_state && {
+      pickupAreaText: request.pickup_area_text
+    })
+  };
+  const editContext = {
+    mode: postalMode ? 'postal_code' : 'existing',
+    pickupPostalCode: request.pickup_postal_code ?? null,
+    pickupCoverageState: request.pickup_coverage_state ?? null,
+    areaId: request.area_id ?? null
   };
   const riderInput = (isContactRider || convertToContact)
     ? { name: riderName, phone: riderPhone, city: riderCity }
     : null;
+  const storedFavouriteIds = favoriteIdsFromSnapshot(snapshot);
+  const storedFavouriteChoice = snapshot.choices?.driverPreference;
   if (structured) {
     const choices = {};
     for (const [group, choice] of Object.entries(snapshot.choices ?? {})) choices[group] = choice?.id;
+    if (storedFavouriteChoice?.id === 'favorite') choices.driverPreference = 'on_demand';
     if (convertToContact) choices.rider = 'add_contact';
     const pickupApartment = has('pickupApartment') ? body.pickupApartment : trip.pickupApartment;
     const pickupLandmark = has('pickupLandmark') ? body.pickupLandmark : trip.pickupLandmark;
@@ -193,8 +223,7 @@ export async function applyBookingFieldEdit(db, request, body) {
         ...(trip.returnAt ? { return: istParts(trip.returnAt) } : {}),
         ...(riderInput && { riderContact: riderInput })
       },
-      ...(snapshot.pickupPin ? { pickupPin: snapshot.pickupPin } : {}),
-      ...(snapshot.favoriteEmployeeId != null ? { favoriteEmployeeId: snapshot.favoriteEmployeeId } : {})
+      ...(snapshot.pickupPin ? { pickupPin: snapshot.pickupPin } : {})
     };
   } else if (riderInput) {
     checkBody.rider = { kind: 'contact', ...riderInput };
@@ -202,10 +231,21 @@ export async function applyBookingFieldEdit(db, request, body) {
     checkBody.rider = { kind: 'self' };
   }
 
-  const checked = await checkBooking(checkBody, { db, booker: customer, submitting: false });
+  const checked = await checkBooking(checkBody, {
+    db, booker: customer, submitting: false, allowPendingCoverage: true, editContext
+  });
   if (checked.failure) return { failure: checked.failure };
+  if (postalMode && checked.driverBookingSnapshot) {
+    checked.driverBookingSnapshot.pickupCoverageMode = 'postal_code';
+  }
   if (!structured && snapshot.choices?.tripArea) {
     checked.driverBookingSnapshot.choices = { tripArea: snapshot.choices.tripArea };
+  }
+  if (storedFavouriteChoice?.id === 'favorite' && storedFavouriteIds.length) {
+    // A correction keeps the submitted selection even if its rating changed.
+    checked.driverBookingSnapshot.choices ??= {};
+    checked.driverBookingSnapshot.choices.driverPreference = storedFavouriteChoice;
+    checked.driverBookingSnapshot.favoriteEmployeeIds = storedFavouriteIds;
   }
 
   if (quantityChanged && request.payment_status === 'paid') {
