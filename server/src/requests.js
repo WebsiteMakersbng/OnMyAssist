@@ -90,12 +90,25 @@ export async function hasAssignmentExpiresAt() {
 
 // App-created bookings store answers as a labeled list. Legacy/imported
 // rows may hold a plain object; normalize both shapes for dashboard code.
+const ANSWER_LABELS = {
+  contact_phone: 'Contact phone',
+  service_date: 'Date',
+  start_time: 'Start time',
+  pickup_location: 'Pickup location',
+  pickup_address: 'Pickup / street address',
+  pickup_apartment: 'Apartment / home name and floor',
+  pickup_landmark: 'Landmark',
+  destination: 'Destination',
+  transmission: 'Your car',
+  customer_note: 'Note'
+};
+
 function answersForClient(raw) {
   const parsed = parseJson(raw, []);
   if (Array.isArray(parsed)) return parsed;
   if (parsed && typeof parsed === 'object') {
     return Object.entries(parsed).map(([key, value]) => ({
-      key, label: key, type: key === 'pickup_location' ? 'location' : 'text', value
+      key, label: ANSWER_LABELS[key] ?? key, type: key === 'pickup_location' ? 'location' : 'text', value
     }));
   }
   return [];

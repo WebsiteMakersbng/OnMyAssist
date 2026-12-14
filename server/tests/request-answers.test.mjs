@@ -21,8 +21,8 @@ describe('requestFromRow answers', () => {
       answers: { contact_phone: '+91 90000 00001', pickup_location: { lat: 17.43, lng: 78.44 } }
     });
     assert.deepEqual(out.answers, [
-      { key: 'contact_phone', label: 'contact_phone', type: 'text', value: '+91 90000 00001' },
-      { key: 'pickup_location', label: 'pickup_location', type: 'location', value: { lat: 17.43, lng: 78.44 } }
+      { key: 'contact_phone', label: 'Contact phone', type: 'text', value: '+91 90000 00001' },
+      { key: 'pickup_location', label: 'Pickup location', type: 'location', value: { lat: 17.43, lng: 78.44 } }
     ]);
   });
 
