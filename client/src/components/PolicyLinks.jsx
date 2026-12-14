@@ -14,20 +14,25 @@ function approvedUrl(value) {
   return null;
 }
 
+// Visible policies with their resolved href (approved URL or the
+// internal draft route), shared by PolicyLinks and the footer column.
+export function visiblePolicies() {
+  return policies
+    .filter((policy) => approvedUrl(policy.approvedUrl) || policyDraftsVisible)
+    .map((policy) => ({ path: policy.path, label: policy.label, href: approvedUrl(policy.approvedUrl) }));
+}
+
 export default function PolicyLinks({ keepPageOpen = false }) {
-  const links = policies.filter((policy) => approvedUrl(policy.approvedUrl) || policyDraftsVisible);
+  const links = visiblePolicies();
   if (!links.length) return null;
 
   return (
     <nav aria-label="Policies" className="policy-links" lang="en">
-      {links.map(({ path, label, approvedUrl: url }) => {
-        const href = approvedUrl(url);
-        return (
-          <a key={path} href={href || path} target={keepPageOpen ? '_blank' : undefined} rel={keepPageOpen ? 'noopener' : undefined}>
-            {label}{href ? '' : ' draft'}
-          </a>
-        );
-      })}
+      {links.map(({ path, label, href }) => (
+        <a key={path} href={href || path} target={keepPageOpen ? '_blank' : undefined} rel={keepPageOpen ? 'noopener' : undefined}>
+          {label}
+        </a>
+      ))}
     </nav>
   );
 }

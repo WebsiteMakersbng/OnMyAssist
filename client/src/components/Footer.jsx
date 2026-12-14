@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import Wordmark from './Wordmark.jsx';
-import PolicyLinks from './PolicyLinks.jsx';
-import { useServices } from '../useServices.js';
+import { visiblePolicies } from './PolicyLinks.jsx';
 import { t, useLocale } from '../i18n.js';
 import { Instagram, LinkedIn, Mail, Phone, Pin, XSocial, Youtube } from './Icons.jsx';
 
@@ -15,7 +14,6 @@ const socials = [
 
 export default function Footer() {
   useLocale();
-  const { services } = useServices();
   const canvasRef = useRef(null);
 
   // Particle constellation: dots drift, link to neighbours within
@@ -124,16 +122,13 @@ export default function Footer() {
           </div>
 
           <div className="footer__col">
-            <h3>{t('common.services')}</h3>
+            <h3>{t('common.policies')}</h3>
             <ul>
-              {services.map((service) => (
-                <li key={service.slug}>
-                  <Link to={`/services#${service.slug}`}>{service.name}</Link>
+              {visiblePolicies().map((policy) => (
+                <li key={policy.path}>
+                  <a href={policy.href || policy.path}>{policy.label}</a>
                 </li>
               ))}
-              {services.length === 0 && (
-                <li><Link to="/services">{t('common.driverAssist')}</Link></li>
-              )}
             </ul>
           </div>
 
@@ -141,12 +136,12 @@ export default function Footer() {
             <h3>{t('mkt.company')}</h3>
             <ul>
               <li><Link to="/about">{t('common.aboutUs')}</Link></li>
-              <li><Link to="/about#vetting">{t('mkt.howVettingWorks')}</Link></li>
+              <li><Link to="/services">{t('common.services')}</Link></li>
               <li><Link to="/contact">{t('common.contact')}</Link></li>
             </ul>
           </div>
 
-          <div className="footer__col">
+          <div className="footer__col footer__signin">
             <h3>{t('common.signIn')}</h3>
             <ul>
               <li><Link to="/login?role=customer">{t('mkt.customers')}</Link></li>
@@ -167,7 +162,6 @@ export default function Footer() {
 
         <div className="footer__bottom">
           <span>© {new Date().getFullYear()} OnMyAssist. {t('mkt.servingHyderabad')}</span>
-          <PolicyLinks />
           <span className="footer__credit">{t('mkt.photoCredit')}</span>
         </div>
       </div>

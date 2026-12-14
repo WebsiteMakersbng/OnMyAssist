@@ -173,7 +173,7 @@
   }
 
   .login-card__aside {
-    min-height: 0;
+    display: none;
   }
 
 }

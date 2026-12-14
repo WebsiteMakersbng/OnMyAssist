@@ -85,9 +85,60 @@ describe('public page section colours', () => {
     expect(login).toContain('.login-card__actions');
   });
 
+  // Mobile Why choose us: heading centered, About button hidden.
+  // Testimonials tagline (eyebrow) is gold at every width.
+  it('centers the Why choose us heading and hides its button on mobile, with a golden testimonials tagline', () => {
+    expect(styles).toContain('.facts__head {\n    justify-content: center;\n    text-align: center;');
+    expect(styles).toContain('.facts__head .galaxy-button {\n    display: none;');
+    expect(home).toContain('home.aboutCta');
+    expect(ruleBody(styles, '.tst-head .eyebrow')).toContain('color: var(--amber-text)');
+    expect(styles).toContain('.check-grid {\n    display: none;');
+    expect(styles).toContain('.faq__heading {\n    text-align: center;');
+  });
+
   it('keeps the hero and footer dark', () => {
     expect(ruleBody(styles, '.hero')).toContain('background: var(--ink)');
     expect(ruleBody(styles, '.footer')).toContain('background: var(--ink)');
     expect(ruleBody(publicPages, '.contact-page-hero')).toContain('background: var(--ink)');
+  });
+
+  it('keeps homepage FAQ cards white with navy text and a light-gold hover', () => {
+    expect(ruleBody(styles, '.faq__item')).toContain('background: var(--bg)');
+    expect(ruleBody(styles, '.faq__heading')).toContain('color: var(--ink)');
+    expect(ruleBody(styles, '.faq__heading')).not.toContain('var(--amber-text)');
+    expect(ruleBody(styles, '.faq__item summary')).toContain('color: var(--ink)');
+    expect(ruleBody(styles, '.faq__item p')).toContain('color: rgb(10 34 71 / 80%)');
+    expect(styles).toContain('background: linear-gradient(180deg, #fbf3da, #f3dfa9)');
+    expect(ruleBody(styles, '.faq__item')).not.toContain('linear-gradient(180deg, #f6d488, #e9bc5c)');
+  });
+
+  it('shows no draft word on policy links and swaps the footer vetting link for Services', () => {
+    const footer = read('components/Footer.jsx');
+    const policyLinks = read('components/PolicyLinks.jsx');
+    expect(footer).not.toContain("' draft'");
+    expect(policyLinks).not.toContain("' draft'");
+    expect(footer).not.toContain('howVettingWorks');
+    expect(footer).toContain('<Link to="/services">{t(\'common.services\')}</Link>');
+  });
+
+  it('hides the footer Sign in column on mobile widths', () => {
+    expect(styles).toContain('.footer__signin {\n    display: none;');
+    expect(read('components/Footer.jsx')).toContain('footer__col footer__signin');
+  });
+
+  it('stacks Reach the office above the form and hides Ready to book on mobile contact', () => {
+    const mobile = publicPages.slice(publicPages.indexOf('@media (max-width: 45rem)'));
+    expect(mobile).not.toBe(publicPages);
+    expect(ruleBody(mobile, '.contact-options')).toContain('order: -1;');
+    expect(ruleBody(mobile, '.contact-panel--booking')).toContain('display: none;');
+  });
+
+  it('keeps mobile Services card buttons hug their label instead of stretching full width', () => {
+    const mobile = publicPages.slice(publicPages.indexOf('@media (max-width: 40rem)'));
+    expect(mobile).not.toBe(publicPages);
+    expect(
+      ruleBody(mobile, '.catalog-card__body .btn.catalog-card__book,\n  .catalog-card .galaxy-button'),
+    ).toContain('justify-self: start;');
+    expect(ruleBody(mobile, '.catalog-card__book--spark')).toContain('width: auto;');
   });
 });

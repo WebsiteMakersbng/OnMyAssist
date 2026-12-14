@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { resolvePickupArea } from '../../../shared/pickup-area.mjs';
 import { useAreas } from '../useAreas.js';
 import { t, useLocale } from '../i18n.js';
-import { ArrowRight, Car, Pin } from './Icons.jsx';
+import { ArrowRight, Car, Pin, Search } from './Icons.jsx';
 import GalaxyButton from './GalaxyButton.jsx';
 
 // Home hero booking bar (spec 0018): service dropdown, plain location
@@ -14,17 +14,23 @@ export default function HeroBookingBar({ services = [], state = 'ready' }) {
   useLocale();
   const navigate = useNavigate();
   const { areas } = useAreas();
-  const [picked, setPicked] = useState('');
+  // Driver Assist is the default selection (our one bookable service);
+  // the fallback below covers lists where it is absent or paused.
+  const [picked, setPicked] = useState('driver-assist');
   const [location, setLocation] = useState('');
 
   const bookable = services.filter((service) => service.bookable !== false);
   const fallback = bookable.find((service) => service.slug === 'driver-assist') || bookable[0];
-  const slug = bookable.some((service) => service.slug === picked) ? picked : (fallback?.slug || '');
-  const disabled = state !== 'ready' || !slug;
+  const foundSlug = bookable.some((service) => service.slug === picked) ? picked : (fallback?.slug || '');
+  // While the list is empty (still loading) the select must not sit
+  // blank: display the default service, but keep submit blocked
+  // until a real bookable slug exists.
+  const slug = foundSlug || 'driver-assist';
+  const disabled = state !== 'ready' || !foundSlug;
 
   function handleSubmit(event) {
     event.preventDefault();
-    if (!slug) return;
+    if (!foundSlug) return;
     const trimmed = location.trim();
     const resolved = trimmed ? resolvePickupArea(areas, trimmed) : null;
     const areaParam = resolved?.status === 'matched' ? `&area=${encodeURIComponent(resolved.areaId)}` : '';
@@ -39,9 +45,11 @@ export default function HeroBookingBar({ services = [], state = 'ready' }) {
           <span className="hero-booking-bar__text">
             <span className="booking__label">{t('home.heroService')}</span>
             <select value={slug} disabled={disabled} onChange={(event) => setPicked(event.target.value)}>
-              {bookable.map((service) => (
+              {bookable.length > 0 ? bookable.map((service) => (
                 <option key={service.slug} value={service.slug}>{service.name}</option>
-              ))}
+              )) : (
+                <option value="driver-assist">Driver Assist</option>
+              )}
             </select>
           </span>
         </label>
@@ -58,8 +66,9 @@ export default function HeroBookingBar({ services = [], state = 'ready' }) {
             />
           </span>
         </label>
-        <GalaxyButton type="submit" disabled={disabled}>
-          {t('common.bookNow')} <ArrowRight />
+        <GalaxyButton type="submit" disabled={disabled} ariaLabel={t('common.bookNow')}>
+          <span className="hero-submit-text">{t('common.bookNow')} <ArrowRight /></span>
+          <span className="hero-submit-icon" aria-hidden="true"><Search size={20} /></span>
         </GalaxyButton>
       </div>
     </form>

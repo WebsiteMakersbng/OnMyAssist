@@ -50,19 +50,31 @@ describe('button animation variety', () => {
     expect(home).toContain('HeroBookingBar');
   });
 
-  // Spec 0018 AC-6: wide screens keep one flex row; at the narrow
-  // breakpoint the hero bar stacks full width with a 52px button,
-  // and both hero controls show a visible focus outline.
-  it('stacks the hero bar full width on narrow screens with a 52px button and visible focus', () => {
+  // Spec 0018 AC-6, mobile single row: wide screens keep one flex
+  // row; at the narrow breakpoint Service (wider share, so "Driver
+  // Assist" stays fully visible), Location and a compact square
+  // icon-only search button share one non-wrapping row. The Book
+  // now text + arrow hide on mobile; aria-label keeps its name.
+  // Both hero controls show a visible focus outline.
+  it('puts Service, Location and an icon-only search button in one row on narrow screens with visible focus', () => {
     expect(styles).toContain('.booking__bar {\n  display: flex;');
-    const narrowStart = styles.indexOf('.hero .hero-booking-bar__bar {\n    flex-direction: column');
+    const narrowStart = styles.indexOf('.hero .hero-booking-bar__bar {\n    flex-direction: row');
     expect(narrowStart).toBeGreaterThan(-1);
-    const narrow = styles.slice(narrowStart, narrowStart + 700);
+    const narrow = styles.slice(narrowStart, narrowStart + 2400);
     expect(narrow).toContain('.hero .hero-booking-bar__bar');
-    expect(narrow).toContain('flex-direction: column');
-    expect(narrow).toContain('width: 100%');
-    expect(narrow).toContain('min-height: 52px');
+    expect(narrow).toContain('flex-direction: row');
+    expect(narrow).toContain('flex-wrap: nowrap');
+    expect(narrow).not.toContain('flex-wrap: wrap');
+    expect(narrow).not.toContain('flex: 1 1 100%');
+    expect(narrow).toContain('.hero .hero-booking-bar__field');
+    expect(narrow).toContain('width: auto');
+    expect(narrow).toContain('flex: 1.4 1 0');
     expect(narrow).toContain('.hero .hero-booking-bar__divider');
+    expect(narrow).toContain('.hero-submit-text');
+    expect(narrow).toContain('display: none');
+    expect(narrow).toContain('.hero-submit-icon');
+    expect(narrow).toContain('width: 52px');
+    expect(narrow).toContain('min-height: 44px');
     expect(styles).toContain('.hero-booking-bar__field select:focus-visible,');
     expect(styles).toContain('.hero-booking-bar__field input:focus-visible');
     expect(styles).toContain('outline: 2px solid var(--accent)');

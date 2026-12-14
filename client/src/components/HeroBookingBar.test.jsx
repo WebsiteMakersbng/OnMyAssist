@@ -129,6 +129,17 @@ describe('HeroBookingBar (spec 0018)', () => {
     await waitFor(() => expect(seen.url).toBe('/book?service=driver-assist'));
   });
 
+  // While the list is still loading the select shows the default
+  // service instead of sitting blank behind a placeholder.
+  it('shows Driver Assist (never a placeholder) while services load', () => {
+    renderBar({ services: [], state: 'loading' });
+    const select = screen.getByLabelText('Service');
+    expect(select.value).toBe('driver-assist');
+    expect(select.selectedOptions[0].text).toBe('Driver Assist');
+    expect([...select.options].map((option) => option.text)).not.toContain('Select');
+    expect(screen.getByRole('button', { name: /book now/i }).disabled).toBe(true);
+  });
+
   it('disables Book Now while services load or none are bookable', () => {
     renderBar({ services: [], state: 'loading' });
     expect(screen.getByRole('button', { name: /book now/i }).disabled).toBe(true);
