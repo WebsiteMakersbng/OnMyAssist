@@ -30,6 +30,8 @@ const MOBILE_USERNAME = '^[0-9+\\-\\s()]{7,20}$';
 const RESET_TTL_MS = 30 * 60 * 1000;
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
+// Seeded demo accounts sign in straight to their dashboard (owner demo decision).
+const DEMO_LOGIN_USERNAMES = new Set(['customer', 'priya', 'arjun', 'admin', 'employee', 'ravi', 'sana', 'vikram', 'kavya']);
 
 function publicUser(row) {
   return {
@@ -39,7 +41,7 @@ function publicUser(row) {
     displayName: row.display_name,
     phone: row.phone ?? null,
     email: row.email ?? row.login_email ?? null,
-    mustChangePassword: Boolean(row.must_change_password),
+    mustChangePassword: Boolean(row.must_change_password) && !DEMO_LOGIN_USERNAMES.has(row.username),
     phoneVerified: Boolean(row.phone_verified),
     notifyPrefs: parseNotifyPrefs(row.notify_prefs),
     // Batch 8 driver onboarding (AUD-010); absent on unmigrated databases.
