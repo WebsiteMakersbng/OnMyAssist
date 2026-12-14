@@ -88,6 +88,19 @@ export async function hasAssignmentExpiresAt() {
   }
 }
 
+// App-created bookings store answers as a labeled list. Legacy/imported
+// rows may hold a plain object; normalize both shapes for dashboard code.
+function answersForClient(raw) {
+  const parsed = parseJson(raw, []);
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === 'object') {
+    return Object.entries(parsed).map(([key, value]) => ({
+      key, label: key, type: key === 'pickup_location' ? 'location' : 'text', value
+    }));
+  }
+  return [];
+}
+
 export function requestFromRow(row, { payments = false, dispatch = false, tripOtp = false } = {}) {
   return {
     id: row.id,
@@ -97,7 +110,7 @@ export function requestFromRow(row, { payments = false, dispatch = false, tripOt
     priceAmount: row.price_amount,
     durationMinutes: row.duration_minutes,
     quote: parseJson(row.quote, null),
-    answers: parseJson(row.answers, []),
+    answers: answersForClient(row.answers),
     driverBookingSnapshot: parseJson(row.driver_booking_snapshot, null),
     ...(payments && row.payment_method && {
       paymentMethod: row.payment_method,
