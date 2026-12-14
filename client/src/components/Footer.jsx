@@ -141,15 +141,6 @@ export default function Footer() {
             </ul>
           </div>
 
-          <div className="footer__col footer__signin">
-            <h3>{t('common.signIn')}</h3>
-            <ul>
-              <li><Link to="/login?role=customer">{t('mkt.customers')}</Link></li>
-              <li><Link to="/login?role=employee">{t('nav.drivers')}</Link></li>
-              <li><Link to="/login?role=admin">{t('role.admin')}</Link></li>
-            </ul>
-          </div>
-
           <div className="footer__col footer__office">
             <h3>{t('mkt.office')}</h3>
             <ul>

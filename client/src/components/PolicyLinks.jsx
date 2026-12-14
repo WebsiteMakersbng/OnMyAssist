@@ -1,4 +1,6 @@
-export const policyDraftsVisible = import.meta.env.DEV || import.meta.env.VITE_SHOW_POLICY_DRAFTS === 'true';
+// Internal policy pages ship in every build, including production; a
+// configured approved HTTPS URL still wins as the link href.
+export const policyDraftsVisible = true;
 
 const policies = [
   { path: '/privacy', label: 'Privacy policy', approvedUrl: import.meta.env.VITE_PRIVACY_POLICY_URL },
@@ -15,7 +17,7 @@ function approvedUrl(value) {
 }
 
 // Visible policies with their resolved href (approved URL or the
-// internal draft route), shared by PolicyLinks and the footer column.
+// internal policy route), shared by PolicyLinks and the footer column.
 export function visiblePolicies() {
   return policies
     .filter((policy) => approvedUrl(policy.approvedUrl) || policyDraftsVisible)

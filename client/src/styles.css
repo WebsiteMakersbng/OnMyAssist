@@ -4260,7 +4260,7 @@ button.text-link:focus-visible {
 
 .footer__top {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) repeat(4, minmax(0, 0.75fr));
+  grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 0.75fr));
   gap: clamp(24px, 3vw, 40px);
   padding-bottom: var(--s-12);
 }
@@ -4460,7 +4460,7 @@ button.text-link:focus-visible {
   }
 
   .footer__top {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .footer__top > :first-child {
@@ -4683,11 +4683,6 @@ button.text-link:focus-visible {
 
   .footer__top > :last-child {
     grid-column: 1 / -1;
-  }
-
-  /* Mobile footer drops the Sign in column and its three role links. */
-  .footer__signin {
-    display: none;
   }
 
   .footer__bottom {

@@ -121,9 +121,12 @@ describe('public page section colours', () => {
     expect(footer).toContain('<Link to="/services">{t(\'common.services\')}</Link>');
   });
 
-  it('hides the footer Sign in column on mobile widths', () => {
-    expect(styles).toContain('.footer__signin {\n    display: none;');
-    expect(read('components/Footer.jsx')).toContain('footer__col footer__signin');
+  it('has no footer Sign in column at any width', () => {
+    const footer = read('components/Footer.jsx');
+    expect(footer).not.toContain('footer__signin');
+    expect(footer).not.toContain("t('mkt.customers')");
+    expect(footer).not.toContain('/login?role=');
+    expect(styles).not.toContain('footer__signin');
   });
 
   it('stacks Reach the office above the form and hides Ready to book on mobile contact', () => {
