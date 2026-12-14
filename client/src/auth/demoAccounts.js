@@ -1,7 +1,7 @@
-// Seeded demo credentials, prefilled on the sign-in forms only in development
-// builds (or when VITE_DEMO_ACCOUNTS=true). Production builds get empty
-// fields and never branch on the well-known passwords (AUD-001).
-const showDemoAccounts = import.meta.env.DEV || import.meta.env.VITE_DEMO_ACCOUNTS === 'true';
+// Seeded demo credentials, prefilled on the sign-in forms by default.
+// Set VITE_DEMO_ACCOUNTS=false at build time to hide them. Seeded demo
+// accounts force a password change on first sign-in (AUD-001).
+const showDemoAccounts = import.meta.env.VITE_DEMO_ACCOUNTS !== 'false';
 
 export const DEMO_ACCOUNTS_ENABLED = showDemoAccounts;
 

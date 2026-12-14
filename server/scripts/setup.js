@@ -541,7 +541,9 @@ const demoAreas = ['Banjara Hills', 'Jubilee Hills', 'Gachibowli', 'Madhapur', '
 const demoEmployees = [
   { username: 'employee', password: 'employee123', displayName: 'Demo Employee', phone: '+91 90000 11111', loginMobile: '9000011111', area: 'Banjara Hills' },
   { username: 'ravi', password: 'ravi123', displayName: 'Ravi Kumar', phone: '+91 90000 22222', loginMobile: '9000022222', area: 'Gachibowli' },
-  { username: 'sana', password: 'sana123', displayName: 'Sana Begum', phone: '+91 90000 33333', loginMobile: '9000033333', area: 'Jubilee Hills' }
+  { username: 'sana', password: 'sana123', displayName: 'Sana Begum', phone: '+91 90000 33333', loginMobile: '9000033333', area: 'Jubilee Hills' },
+  { username: 'vikram', password: 'vikram123', displayName: 'Vikram Reddy', phone: '+91 90000 44444', loginMobile: '9000044444', area: 'Madhapur' },
+  { username: 'kavya', password: 'kavya123', displayName: 'Kavya Nair', phone: '+91 90000 55555', loginMobile: '9000055555', area: 'Secunderabad' }
 ];
 
 async function columnsOf(table) {
@@ -789,6 +791,8 @@ async function migrateStaff() {
 
 const demoUsers = [
   { username: 'customer', password: 'customer123', role: 'customer', displayName: 'Demo Customer' },
+  { username: 'priya', password: 'priya123', role: 'customer', displayName: 'Priya Sharma' },
+  { username: 'arjun', password: 'arjun123', role: 'customer', displayName: 'Arjun Mehta' },
   { username: 'admin', password: 'admin123', role: 'admin', displayName: 'Demo Admin' }
 ];
 
